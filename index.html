@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#111418">
+  <title>Greaseboard</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">Greaseboard</div>
+    <button id="syncPill" class="pill" type="button">…</button>
+    <button id="settingsBtn" class="iconbtn" type="button" aria-label="Settings">⚙</button>
+  </header>
+  <nav class="tabs" role="tablist">
+    <button class="tab on" data-view="terminal" role="tab">Terminal</button>
+    <button class="tab" data-view="wagon" role="tab">Wagon</button>
+    <button class="tab" data-view="clients" role="tab">Clients</button>
+  </nav>
+
+  <main>
+    <section id="terminal" class="view on">
+      <div id="thread" class="thread" aria-live="polite"></div>
+      <div id="lockBanner" class="lock" hidden>Answer the question above first.</div>
+      <form id="entryForm" class="entry" autocomplete="off">
+        <input id="entry" type="text" enterkeyhint="send" autocapitalize="off" autocorrect="on" spellcheck="true"
+               placeholder="cs 100 hf2 to haystack $678.90">
+        <button id="sendBtn" type="submit">Send</button>
+      </form>
+    </section>
+
+    <section id="wagon" class="view">
+      <div id="wagonBody"></div>
+    </section>
+
+    <section id="clients" class="view">
+      <input id="clientSearch" class="search" type="search" placeholder="Search clients">
+      <div id="clientList"></div>
+      <div id="clientCard" hidden></div>
+    </section>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog" id="settingsForm">
+      <h2>Connect to your sheet</h2>
+      <label>Web app URL
+        <input id="setUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" required>
+      </label>
+      <label>PIN
+        <input id="setPin" type="password" inputmode="numeric" required>
+      </label>
+      <p id="setMsg" class="msg"></p>
+      <div class="row">
+        <button type="button" id="setCancel" class="ghost">Cancel</button>
+        <button type="submit" id="setSave">Save and connect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

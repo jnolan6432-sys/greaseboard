@@ -1,0 +1,421 @@
+/**
+ * Greaseboard backend. Lives inside the Fuel work log Google Sheet
+ * (Extensions > Apps Script). Needs Core.gs (a copy of core.js) next to it.
+ *
+ * Script properties (Project Settings > Script properties):
+ *   PIN                 the PIN you type into the app
+ *   ANTHROPIC_API_KEY   your Claude API key
+ *   CLAUDE_MODEL        optional, defaults to claude-haiku-5-5
+ */
+
+var EV = { id: 0, ts: 1, type: 2, vehicle: 3, client: 4, ctank: 5, product: 6, fuel: 7, gal: 8, ppg: 9, amount: 10,
+           tank: 11, hose: 12, odo: 13, miles: 14, state: 15, gap: 16, note: 17, raw: 18 };
+var NCOL = 19;
+
+// ---------- HTTP ----------
+function doGet(e) {
+  var p = (e && e.parameter) || {};
+  if (!pinOk(p.pin)) return json({ error: 'bad-pin' });
+  return json({ ok: true, state: buildState() });
+}
+
+function doPost(e) {
+  var body;
+  try { body = JSON.parse(e.postData.contents); } catch (err) { return json({ error: 'bad-json' }); }
+  if (!pinOk(body.pin)) return json({ error: 'bad-pin' });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var results = sync(body);
+    SpreadsheetApp.flush();
+    return json({ ok: true, results: results, state: buildState() });
+  } catch (err) {
+    return json({ error: String(err && err.stack || err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function pinOk(pin) {
+  var want = PropertiesService.getScriptProperties().getProperty('PIN');
+  return !!want && String(pin) === String(want);
+}
+function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+// ---------- sync ----------
+function sync(body) {
+  var ss = SpreadsheetApp.getActive();
+  var ev = ss.getSheetByName('Events');
+  var state = buildState();
+  var have = existingIds(ev);
+  var ctx = { ss: ss, ev: ev, state: state, idMap: {} };
+  var results = [];
+
+  (body.entries || []).forEach(function (en) {
+    if (have[en.id]) { results.push({ id: en.id, status: 'dup' }); return; }
+    try {
+      results.push(processEntry(ctx, en));
+    } catch (err) {
+      results.push({ id: en.id, status: 'error', message: String(err) });
+    }
+  });
+  (body.resolves || []).forEach(function (rv) { results.push(resolvePending(ctx, rv)); });
+  (body.voids || []).forEach(function (id) { results.push(voidEntry(ctx, id)); });
+  return results;
+}
+
+function processEntry(ctx, en) {
+  var ts = en.ts ? new Date(en.ts) : new Date();
+  var cmds = [], readAs = null;
+  if (en.cmd) {
+    cmds = [en.cmd];
+  } else {
+    var c0 = GB.parse(en.raw, ctx.state);
+    if (c0) cmds = [c0];
+    else {
+      var lines = askClaude(en.raw, ctx.state);
+      readAs = lines.join(' / ');
+      lines.forEach(function (l) {
+        var c = GB.parse(l, ctx.state);
+        cmds.push(c || { type: 'WORK', vehicleId: null, clientId: null, place: '', task: en.raw });
+      });
+    }
+  }
+  var out = { id: en.id, status: 'ok', readAs: readAs, items: [] };
+  cmds.forEach(function (cmd, i) {
+    var rowId = i === 0 ? en.id : en.id + '-' + (i + 1);
+    remapIds(ctx, cmd);
+    var r = en.cmd ? { cmd: cmd, line: en.line || '', warnings: [], chips: [], ask: null } : GB.resolve(cmd, ctx.state, ts);
+    var c = r.cmd;
+    sideEffects(ctx, c, ts);
+    var st = r.ask ? 'PENDING' : 'OK';
+    ctx.ev.appendRow(eventRow(rowId, ts, c, en.raw, st));
+    if (!r.ask) GB.apply(c, ctx.state, ts);
+    if (r.ask) out.status = 'pending';
+    out.items.push({ rowId: rowId, line: r.line, warnings: r.warnings, chips: r.chips, ask: r.ask });
+  });
+  return out;
+}
+
+// Ids made up on the phone while offline (C-new-xxxx) are matched by name, or created.
+function remapIds(ctx, c) {
+  var s = ctx.state;
+  if (c.clientId && /-new-/.test(c.clientId)) {
+    if (ctx.idMap[c.clientId]) c.clientId = ctx.idMap[c.clientId];
+    else { var old = c.clientId; c.clientId = null; ctx.pendingMap = old; }
+  }
+  if (c.clientTankId && /-new-/.test(c.clientTankId)) {
+    c.clientTankId = ctx.idMap[c.clientTankId] || null;
+  }
+  if (c.vehicleId && /-new-/.test(c.vehicleId)) c.vehicleId = ctx.idMap[c.vehicleId] || c.vehicleId;
+  if (!c.clientId && c.clientName) {
+    var ex = GB.clientByName(s, c.clientName);
+    if (ex) c.clientId = ex.id;
+  }
+}
+
+// ---------- writes beyond the Events row ----------
+function sideEffects(ctx, c, ts) {
+  var needsClient = ['SALE', 'TANK_ADD'].indexOf(c.type) >= 0 ||
+    (['NOTE', 'TANK_STATUS', 'TANK_CAPACITY'].indexOf(c.type) >= 0 && c.clientName);
+  if (needsClient && !c.clientId && c.clientName) c.clientId = createClient(ctx, c.clientName);
+  if (ctx.pendingMap) { ctx.idMap[ctx.pendingMap] = c.clientId; ctx.pendingMap = null; }
+
+  var needsTank = c.type === 'SALE' || c.type === 'TANK_STATUS' || c.type === 'TANK_CAPACITY' ||
+    (c.type === 'NOTE' && c.productId && c.clientId);
+  if (needsTank && !c.clientTankId && c.clientId && c.productId) {
+    var hit = (ctx.state.ctanks || []).filter(function (t) { return t.clientId === c.clientId && t.productId === c.productId; })[0];
+    c.clientTankId = hit ? hit.id : createTank(ctx, c.clientId, c.productId);
+  }
+  if (c.type === 'TANK_ADD') c.clientTankId = createTank(ctx, c.clientId, c.productId);
+
+  switch (c.type) {
+    case 'CLIENT_FIELD':
+      setCell(ctx, 'Clients', c.clientId, { address: 3, phone: 4, billing: 5, gate: 6 }[c.field], c.value, true);
+      break;
+    case 'TANK_STATUS': setCell(ctx, 'Client tanks', c.clientTankId, 4, c.status); break;
+    case 'TANK_CAPACITY': setCell(ctx, 'Client tanks', c.clientTankId, 5, c.capacity); break;
+    case 'NOTE':
+      if (c.clientTankId) appendCell(ctx, 'Client tanks', c.clientTankId, 6, c.text);
+      else if (c.clientId) appendCell(ctx, 'Clients', c.clientId, 7, c.text);
+      break;
+    case 'VEHICLE_ADD':
+      if (c.existing) { if (c.unit) setCell(ctx, 'Vehicles', c.vehicleId, 2, c.unit, true); }
+      else c.vehicleId = createVehicle(ctx, c.vtype, c.unit);
+      break;
+    case 'VEHICLE_UNIT': setCell(ctx, 'Vehicles', c.vehicleId, 2, c.unit, true); break;
+    case 'PRICE': {
+      var sh = ctx.ss.getSheetByName('Prices'), r = sh.getLastRow() + 1;
+      sh.getRange(r, 1, 1, 6).setValues([[ts, c.productId, c.prices[0], c.prices[1], c.prices[2],
+        '=IFERROR(INDEX(Products!$B:$B,MATCH(B' + r + ',Products!$A:$A,0)),"")']]);
+      break;
+    }
+  }
+}
+
+function nextId(sheet, prefix, width) {
+  var vals = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), 1).getValues();
+  var max = 0;
+  vals.forEach(function (v) { var m = String(v[0]).match(new RegExp('^' + prefix + '(\\d+)$')); if (m) max = Math.max(max, +m[1]); });
+  var n = String(max + 1);
+  while (n.length < width) n = '0' + n;
+  return prefix + n;
+}
+
+function createClient(ctx, name) {
+  var sh = ctx.ss.getSheetByName('Clients'), r = sh.getLastRow() + 1, id = nextId(sh, 'C', 3);
+  var A = 'A' + r, L = 'L' + r;
+  var ct = "'Client tanks'";
+  sh.getRange(r, 1, 1, 15).setValues([[id, name, '', '', '', '', '', true,
+    '=IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$D:$D,"Keep-fill")>0,"Keep-fill",IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$D:$D,"Will-call")>0,"Will-call","Not set"))',
+    '=COUNTIF(' + ct + '!$B:$B,' + A + ')',
+    '=IF(' + L + '=0,"",MAXIFS(Events!$B:$B,Events!$E:$E,' + A + ',Events!$C:$C,"SALE"))',
+    '=COUNTIFS(Events!$E:$E,' + A + ',Events!$C:$C,"SALE",Events!$P:$P,"OK")',
+    '=SUMIFS(Events!$I:$I,Events!$E:$E,' + A + ',Events!$C:$C,"SALE",Events!$P:$P,"OK")',
+    '=SUMIFS(Events!$K:$K,Events!$E:$E,' + A + ',Events!$C:$C,"SALE",Events!$P:$P,"OK")',
+    '=TEXTJOIN(", ",TRUE,IF(C' + r + '="","Address",""),IF(D' + r + '="","Phone",""),IF(E' + r + '="","Billing account",""),IF(F' + r + '="","Gate code",""),IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$D:$D,"")>0,"Tank status",""),IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$E:$E,"")>0,"Tank capacity",""))'
+  ]]);
+  ctx.state.clients.push({ id: id, name: name, row: r });
+  return id;
+}
+
+function createTank(ctx, clientId, productId) {
+  var sh = ctx.ss.getSheetByName('Client tanks'), r = sh.getLastRow() + 1, id = nextId(sh, 'CT', 3);
+  sh.getRange(r, 1, 1, 10).setValues([[id, clientId, productId, '', '', '',
+    '=IFERROR(INDEX(Clients!$B:$B,MATCH(B' + r + ',Clients!$A:$A,0)),"")',
+    '=IFERROR(INDEX(Products!$B:$B,MATCH(C' + r + ',Products!$A:$A,0)),"")',
+    '=IF(MAXIFS(Events!$B:$B,Events!$F:$F,A' + r + ',Events!$C:$C,"SALE")=0,"",MAXIFS(Events!$B:$B,Events!$F:$F,A' + r + ',Events!$C:$C,"SALE"))',
+    '=TEXTJOIN(", ",TRUE,IF(D' + r + '="","Status",""),IF(E' + r + '="","Capacity",""))']]);
+  ctx.state.ctanks.push({ id: id, clientId: clientId, productId: productId, status: '', capacity: '', notes: '', row: r });
+  return id;
+}
+
+function createVehicle(ctx, type, unit) {
+  var sh = ctx.ss.getSheetByName('Vehicles'), r = sh.getLastRow() + 1, id = nextId(sh, 'V', 2);
+  sh.getRange(r, 1, 1, 7).setValues([[id, unit ? "'" + unit : '', type, '', true, '',
+    '=TEXTJOIN(", ",TRUE,IF(B' + r + '="","Unit #",""),IF(D' + r + '="","Driver",""))']]);
+  ctx.state.vehicles.push({ id: id, unit: unit || '', type: type });
+  return id;
+}
+
+function findRow(sh, id) {
+  var vals = sh.getRange(1, 1, sh.getLastRow(), 1).getValues();
+  for (var i = vals.length - 1; i >= 1; i--) if (String(vals[i][0]) === String(id)) return i + 1;
+  return 0;
+}
+function setCell(ctx, sheetName, id, col, value, asText) {
+  var sh = ctx.ss.getSheetByName(sheetName), r = findRow(sh, id);
+  if (!r) return;
+  sh.getRange(r, col).setValue(asText ? "'" + value : value);
+}
+function appendCell(ctx, sheetName, id, col, text) {
+  var sh = ctx.ss.getSheetByName(sheetName), r = findRow(sh, id);
+  if (!r) return;
+  var cell = sh.getRange(r, col), cur = String(cell.getValue() || '');
+  cell.setValue(cur ? cur + '. ' + text : text);
+}
+
+// ---------- the Events row ----------
+function eventRow(id, ts, c, raw, st) {
+  var row = new Array(NCOL);
+  for (var i = 0; i < NCOL; i++) row[i] = '';
+  var type = c.type, note = c.note || '';
+  if (type === 'NOTE') note = (c.productId ? (GB.productById(SNAP, c.productId) || {}).code + ' tank: ' : '') + c.text;
+  if (type === 'CLIENT_FIELD') { type = 'CLIENT'; note = c.field + ': ' + c.value; }
+  if (type === 'TANK_CAPACITY') { type = 'CLIENT'; note = 'Tank capacity: ' + c.capacity; }
+  if (type === 'TANK_STATUS') note = c.status;
+  if (type === 'VEHICLE_ADD') note = c.vtype + (c.unit ? ' unit ' + c.unit : '');
+  if (type === 'VEHICLE_UNIT') { type = 'VEHICLE_ADD'; note = 'Unit # ' + c.unit; }
+  if (type === 'PRICE') note = c.prices.join(' / ');
+  row[EV.id] = id; row[EV.ts] = ts; row[EV.type] = type;
+  row[EV.vehicle] = c.vehicleId || '';
+  row[EV.client] = c.clientId || '';
+  row[EV.ctank] = c.clientTankId || '';
+  row[EV.product] = c.productId || '';
+  row[EV.fuel] = c.fuelId || '';
+  row[EV.gal] = c.gallons != null ? c.gallons : '';
+  row[EV.ppg] = c.ppg != null ? c.ppg : '';
+  row[EV.amount] = c.amount != null ? c.amount : '';
+  row[EV.tank] = c.tank || '';
+  row[EV.hose] = c.hose || '';
+  row[EV.odo] = c.odometer != null ? c.odometer : '';
+  row[EV.miles] = c.milesKind || '';
+  row[EV.state] = st;
+  row[EV.gap] = c.gap != null ? c.gap : '';
+  row[EV.note] = note;
+  row[EV.raw] = raw || '';
+  return row;
+}
+
+// ---------- answering a pending entry, or voiding one ----------
+function resolvePending(ctx, rv) {
+  var r = findRow(ctx.ev, rv.id);
+  if (!r) return { id: rv.id, status: 'error', message: 'not found' };
+  var col = { tank: EV.tank, hose: EV.hose, clientTankId: EV.ctank }[rv.field];
+  if (col == null) return { id: rv.id, status: 'error', message: 'bad field' };
+  ctx.ev.getRange(r, col + 1).setValue(rv.value);
+  var row = ctx.ev.getRange(r, 1, 1, NCOL).getValues()[0];
+  var ask = pendingAsk(ctx.state, row);
+  if (!ask) ctx.ev.getRange(r, EV.state + 1).setValue('OK');
+  return { id: rv.id, status: ask ? 'pending' : 'ok', items: [{ rowId: rv.id, ask: ask }] };
+}
+function voidEntry(ctx, id) {
+  var r = findRow(ctx.ev, id);
+  if (!r) return { id: id, status: 'error', message: 'not found' };
+  ctx.ev.getRange(r, EV.state + 1).setValue('VOID');
+  return { id: id, status: 'void' };
+}
+
+function pendingAsk(state, row) {
+  if (row[EV.type] !== 'SALE') return null;
+  var cmd = { type: 'SALE', productId: row[EV.product], gallons: row[EV.gal], amount: row[EV.amount] === '' ? null : row[EV.amount],
+              clientId: row[EV.client], clientTankId: row[EV.ctank] || null, tank: row[EV.tank] || null, hose: row[EV.hose] || null };
+  var r = GB.resolve(cmd, state);
+  return r.ask;
+}
+
+function existingIds(ev) {
+  var n = ev.getLastRow();
+  var out = {};
+  if (n < 2) return out;
+  ev.getRange(2, 1, n - 1, 1).getValues().forEach(function (v) { if (v[0]) out[v[0]] = true; });
+  return out;
+}
+
+// ---------- state for the phone ----------
+var SNAP = null;
+function buildState() {
+  var ss = SpreadsheetApp.getActive();
+  SpreadsheetApp.flush();
+  var tz = ss.getSpreadsheetTimeZone();
+  function rows(name, cols) {
+    var sh = ss.getSheetByName(name), n = sh.getLastRow();
+    return n < 2 ? [] : sh.getRange(2, 1, n - 1, cols).getValues();
+  }
+
+  var fuels = {}, fuelByCode = {};
+  rows('Fuels', 5).forEach(function (r) {
+    if (!r[0]) return;
+    fuels[r[0]] = { code: String(r[1]), name: String(r[2]), cls: String(r[3]) };
+    fuelByCode[String(r[1])] = r[0];
+  });
+
+  var cur = {};
+  rows('Current prices', 8).forEach(function (r) { if (r[0]) cur[r[0]] = r; });
+  var products = [], prices = {};
+  rows('Products', 5).forEach(function (r) {
+    if (!r[0] || r[4] === false) return;
+    var cp = cur[r[0]] || [];
+    products.push({ id: r[0], code: String(r[1]), name: String(r[2]),
+      aliases: String(r[3] || '').split(',').map(function (a) { return a.trim(); }).filter(String),
+      fuelId: fuelByCode[String(cp[7] || '')] || null });
+    if (cp[4] !== '' && cp[4] != null) prices[r[0]] = [cp[4], cp[5], cp[6]];
+  });
+
+  var tiers = rows('Tiers', 3).map(function (r) { return Number(r[2]); }).filter(function (x) { return !isNaN(x); });
+
+  var vehicles = rows('Vehicles', 5).filter(function (r) { return r[0] && r[4] !== false; })
+    .map(function (r) { return { id: r[0], unit: String(r[1] || ''), type: String(r[2] || ''), driver: String(r[3] || '') }; });
+
+  var wagon = { vehicleId: 'V01', tanks: {}, hoses: {} };
+  var wv = ss.getSheetByName('Wagon').getRange(1, 1, 20, 14).getValues();
+  var inHoses = false;
+  for (var i = 1; i < wv.length; i++) {
+    var r = wv[i];
+    if (r[2] === 'Hose') { inHoses = true; continue; }
+    if (!r[0] || String(r[0]).indexOf('V') !== 0) continue;
+    if (!inHoses) { wagon.vehicleId = r[0]; wagon.tanks[r[2]] = { gal: Number(r[6]) || 0, cap: Number(r[3]) || 0, fuelId: r[13] || null }; }
+    else wagon.hoses[r[2]] = r[6] || null;
+  }
+
+  var clients = rows('Clients', 15).filter(function (r) { return r[0] && r[7] !== false; }).map(function (r) {
+    return { id: r[0], name: String(r[1]), address: String(r[2] || ''), phone: String(r[3] || ''), billing: String(r[4] || ''),
+             gate: String(r[5] || ''), notes: String(r[6] || ''), status: String(r[8] || ''),
+             lastDelivery: r[10] instanceof Date ? r[10].toISOString() : '', deliveries: Number(r[11]) || 0 };
+  });
+  var ctanks = rows('Client tanks', 9).filter(function (r) { return r[0]; }).map(function (r) {
+    return { id: r[0], clientId: r[1], productId: r[2], status: String(r[3] || ''), capacity: r[4] === '' ? '' : Number(r[4]),
+             notes: String(r[5] || ''), lastFill: r[8] instanceof Date ? r[8].toISOString() : '' };
+  });
+
+  var state = { products: products, fuels: fuels, prices: prices, tiers: tiers.length ? tiers : [0, 100, 400.001],
+    vehicles: vehicles, wagon: wagon, clients: clients, ctanks: ctanks, clockedIn: false, milesToday: {}, pending: [] };
+  SNAP = state;
+
+  var todayKey = Utilities.formatDate(new Date(), tz, 'yyyy-M-d');
+  var evs = rows('Events', NCOL);
+  evs.forEach(function (r) {
+    if (r[EV.state] !== 'OK' && r[EV.state] !== 'PENDING') return;
+    var t = r[EV.type];
+    if (r[EV.state] === 'OK') {
+      if (t === 'TIME_IN') state.clockedIn = true;
+      if (t === 'TIME_OUT') state.clockedIn = false;
+      if (t === 'MILES' && r[EV.ts] instanceof Date && Utilities.formatDate(r[EV.ts], tz, 'yyyy-M-d') === todayKey) {
+        var m = state.milesToday[r[EV.vehicle]] || { date: todayKey, count: 0 };
+        m.count++; state.milesToday[r[EV.vehicle]] = m;
+      }
+    }
+  });
+  evs.forEach(function (r) {
+    if (r[EV.state] === 'PENDING') {
+      state.pending.push({ id: r[EV.id], raw: r[EV.raw], ts: r[EV.ts] instanceof Date ? r[EV.ts].toISOString() : '', ask: pendingAsk(state, r) });
+    }
+  });
+  state.recent = evs.slice(-40).filter(function (r) { return r[EV.id]; }).map(function (r) {
+    return { id: r[EV.id], ts: r[EV.ts] instanceof Date ? r[EV.ts].toISOString() : '', type: r[EV.type], raw: r[EV.raw], state: r[EV.state] };
+  });
+  return state;
+}
+
+// ---------- Claude, for entries the phone couldn't read ----------
+function askClaude(raw, state) {
+  var props = PropertiesService.getScriptProperties();
+  var key = props.getProperty('ANTHROPIC_API_KEY');
+  if (!key) return ['work ' + raw];
+  var model = props.getProperty('CLAUDE_MODEL') || 'claude-haiku-5-5';
+  var products = state.products.map(function (p) { return p.code + ' (' + [p.name].concat(p.aliases).join(', ') + ')'; }).join('; ');
+  var clients = state.clients.map(function (c) { return c.name; }).join('; ');
+  var vehicles = state.vehicles.map(function (v) { return v.type + (v.unit ? ' unit ' + v.unit : ''); }).join('; ');
+  var system = [
+    'You rewrite a fuel delivery driver\'s log entry into his standard shorthand so a strict parser can read it.',
+    'Reply with JSON only: {"lines": ["..."]}. One line per separate thing he recorded. Never invent numbers, names or amounts he did not give.',
+    'Shorthand forms:',
+    '  clock | clock in | clock out',
+    '  <unit #> mileage <odometer>',
+    '  <ds|cs> <gallons> <product code> to <client name> $<amount> [t1|t2|t3]   (a delivery; hose ds=drive side, cs=curb side; leave out what he did not say)',
+    '  <gallons> <product code> to t<1-3>   (loading the wagon)',
+    '  set t<1-3> to <gallons> <product code>   |   set <ds|cs> to <product code>',
+    '  note <client name> [<product code> tank] <text>',
+    '  <client name> address: <text> | phone: | billing account: | gate code:',
+    '  <client name> <product code> tank status: keep fill|will call   |   <client name> <product code> tank capacity: <gallons>',
+    '  add tank <client name> <product code>   |   add vehicle <type> [unit #]   |   <vehicle type> unit #: <number>',
+    '  <vehicle type or unit #> to <place> to <task>   |   price <product code> <t1> <t2> <t3>',
+    '  work <free text>   (use this when nothing else fits)',
+    'Product codes: ' + products,
+    'Known clients: ' + (clients || 'none yet') + '. Use the known spelling when he clearly means one of them.',
+    'Vehicles: ' + vehicles
+  ].join('\n');
+  var res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify({ model: model, max_tokens: 400, system: system, messages: [{ role: 'user', content: raw }] })
+  });
+  try {
+    var data = JSON.parse(res.getContentText());
+    var text = (data.content || []).map(function (b) { return b.text || ''; }).join('').replace(/^```(json)?|```$/g, '').trim();
+    var lines = JSON.parse(text).lines;
+    return lines && lines.length ? lines : ['work ' + raw];
+  } catch (err) {
+    return ['work ' + raw];
+  }
+}
+
+// Run this once from the editor to check the setup.
+function testSetup() {
+  var props = PropertiesService.getScriptProperties();
+  Logger.log('PIN set: ' + !!props.getProperty('PIN'));
+  Logger.log('API key set: ' + !!props.getProperty('ANTHROPIC_API_KEY'));
+  var s = buildState();
+  Logger.log('Products: ' + s.products.length + ', clients: ' + s.clients.length + ', tanks: ' + JSON.stringify(s.wagon.tanks));
+  if (props.getProperty('ANTHROPIC_API_KEY')) Logger.log('Claude reads "dropped 2 cases of DEF at the shop" as: ' + askClaude('dropped 2 cases of DEF at the shop', s));
+}
