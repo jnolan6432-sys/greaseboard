@@ -24,13 +24,17 @@ A texting-style work log for a fuel delivery driver. You type entries the way yo
 
 "Anyone" means anyone with that URL *and* your PIN. The app never shows either one.
 
-### 2. Install the app on your phone
+### 2. Turn on hosting (once)
+
+On github.com, open the `greaseboard` repo → **Settings** → **Pages**. Under *Build and deployment*, set *Source* to **Deploy from a branch**, *Branch* to **main** and **/ (root)**, then **Save**. The site is live a minute or two later.
+
+### 3. Install the app on your phone
 
 1. In Chrome on your phone, open **https://jnolan6432-sys.github.io/greaseboard/**
 2. Paste the Web app URL and your PIN, then tap **Save and connect**.
 3. Chrome menu (⋮) → **Add to Home screen** → **Install**. It now opens like an app and works offline.
 
-### 3. Before real use
+### 4. Before real use
 
 Delete the rows marked `Example` in the sheet's Events, Clients and Client tanks tabs, then set your actual tank levels in the app, e.g. `set t1 to 0 or`, `set t2 to 0 unl`, `set t3 to 0 or`.
 
