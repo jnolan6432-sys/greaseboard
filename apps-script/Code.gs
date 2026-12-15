@@ -90,12 +90,34 @@ function processEntry(ctx, en) {
     sideEffects(ctx, c, ts);
     var st = r.ask ? 'PENDING' : 'OK';
     ctx.ev.appendRow(eventRow(rowId, ts, c, en.raw, st));
-    if (!r.ask) GB.apply(c, ctx.state, ts);
+    if (r.ask) savePendingCmd(rowId, c, en.raw);
+    else { hoseRows(ctx, rowId, ts, c, en.raw); GB.apply(c, ctx.state, ts); }
     if (r.ask) out.status = 'pending';
     out.items.push({ rowId: rowId, line: r.line, warnings: r.warnings, chips: r.chips, ask: r.ask });
   });
   return out;
 }
+
+// A sale whose hose was pumped back gets two more rows: the old fuel back into its tank, and the
+// new fuel that refilled the hose. Both count in the Wagon tab's tank math.
+function hoseRows(ctx, rowId, ts, c, raw) {
+  if (c.type !== 'SALE' || c.hoseFate !== 'back' || !c.backTank || !c.backGal) return;
+  var base = { vehicleId: c.vehicleId, gallons: c.backGal, hose: c.hose };
+  var back = Object.assign({}, base, { type: 'HOSE_RETURN', tank: c.backTank, fuelId: c.hoseOldFuel, note: 'Hose pumped back (from ' + rowId + ')' });
+  var fill = Object.assign({}, base, { type: 'HOSE_FILL', tank: c.tank, fuelId: c.fuelId, note: 'Refilled the hose (from ' + rowId + ')' });
+  ctx.ev.appendRow(eventRow(rowId + '-r', ts, back, raw, 'OK'));
+  ctx.ev.appendRow(eventRow(rowId + '-f', ts, fill, raw, 'OK'));
+}
+
+// Entries waiting on an answer keep their whole command here until the answer arrives.
+function savePendingCmd(id, c, raw) {
+  PropertiesService.getScriptProperties().setProperty('pending_' + id, JSON.stringify({ cmd: c, raw: raw }));
+}
+function loadPendingCmd(id) {
+  var v = PropertiesService.getScriptProperties().getProperty('pending_' + id);
+  return v ? JSON.parse(v) : null;
+}
+function dropPendingCmd(id) { PropertiesService.getScriptProperties().deleteProperty('pending_' + id); }
 
 // Ids made up on the phone while offline (C-new-xxxx) are matched by name, or created.
 function remapIds(ctx, c) {
@@ -132,7 +154,19 @@ function sideEffects(ctx, c, ts) {
   switch (c.type) {
     case 'CLIENT_FIELD':
       setCell(ctx, 'Clients', c.clientId, { address: 3, phone: 4, billing: 5, gate: 6 }[c.field], c.value, true);
+      if (c.field === 'address') geocodeClient(ctx, c.clientId, c.value);
       break;
+    case 'SALE':
+      if (c.lat != null) pinClient(ctx, c.clientId, c.lat, c.lng, false);
+      break;
+    case 'CLIENT_PIN':
+      if (c.lat != null) pinClient(ctx, c.clientId, c.lat, c.lng, true);
+      break;
+    case 'HOSE_VOLUME': {
+      var wg = ctx.ss.getSheetByName('Wagon'), wv = wg.getRange(1, 1, 20, 3).getValues();
+      for (var wi = 0; wi < wv.length; wi++) if (String(wv[wi][0]).indexOf('V') === 0 && wv[wi][2] === c.hose) wg.getRange(wi + 1, 8).setValue(c.gallons);
+      break;
+    }
     case 'TANK_STATUS': setCell(ctx, 'Client tanks', c.clientTankId, 4, c.status); break;
     case 'TANK_CAPACITY': setCell(ctx, 'Client tanks', c.clientTankId, 5, c.capacity); break;
     case 'NOTE':
@@ -151,6 +185,39 @@ function sideEffects(ctx, c, ts) {
       break;
     }
   }
+}
+
+// Client map pins (Clients columns P, Q, R). A pin from the phone's GPS at a delivery wins over one
+// looked up from the address; a sale only fills in a missing GPS pin, "<client> pin here" always moves it.
+function pinClient(ctx, clientId, lat, lng, force) {
+  var sh = ctx.ss.getSheetByName('Clients'), r = findRow(sh, clientId);
+  if (!r) return;
+  var src = String(sh.getRange(r, 18).getValue() || '');
+  if (src === 'gps' && !force) return;
+  sh.getRange(r, 16, 1, 3).setValues([[lat, lng, 'gps']]);
+  var cl = GB.clientById(ctx.state, clientId); if (cl) { cl.lat = lat; cl.lng = lng; cl.pinSrc = 'gps'; }
+}
+function geocodeClient(ctx, clientId, address) {
+  var sh = ctx.ss.getSheetByName('Clients'), r = findRow(sh, clientId);
+  if (!r || String(sh.getRange(r, 18).getValue() || '') === 'gps') return;
+  var ll = geocode(address);
+  if (ll) sh.getRange(r, 16, 1, 3).setValues([[ll.lat, ll.lng, 'address']]);
+}
+function geocode(address) {
+  try {
+    var q = /\b(or|oregon)\b/i.test(address) ? address : address + ', OR';
+    var res = Maps.newGeocoder().setRegion('us').geocode(q);
+    var loc = res && res.results && res.results[0] && res.results[0].geometry.location;
+    return loc ? { lat: loc.lat, lng: loc.lng } : null;
+  } catch (err) { return null; }
+}
+var HOME_ADDRESS = '213 E Antler Ave, Redmond, OR 97756';
+function homeLatLng() {
+  var props = PropertiesService.getScriptProperties(), v = props.getProperty('HOME_LATLNG');
+  if (v) return JSON.parse(v);
+  var ll = geocode(HOME_ADDRESS);
+  if (ll) { props.setProperty('HOME_LATLNG', JSON.stringify(ll)); return ll; }
+  return { lat: 44.2726, lng: -121.1709 };
 }
 
 function nextId(sheet, prefix, width) {
@@ -173,7 +240,7 @@ function createClient(ctx, name) {
     '=COUNTIFS(Events!$E:$E,' + A + ',Events!$C:$C,"SALE",Events!$P:$P,"OK")',
     '=SUMIFS(Events!$I:$I,Events!$E:$E,' + A + ',Events!$C:$C,"SALE",Events!$P:$P,"OK")',
     '=SUMIFS(Events!$K:$K,Events!$E:$E,' + A + ',Events!$C:$C,"SALE",Events!$P:$P,"OK")',
-    '=TEXTJOIN(", ",TRUE,IF(C' + r + '="","Address",""),IF(D' + r + '="","Phone",""),IF(E' + r + '="","Billing account",""),IF(F' + r + '="","Gate code",""),IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$D:$D,"")>0,"Tank status",""),IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$E:$E,"")>0,"Tank capacity",""))'
+    '=TEXTJOIN(", ",TRUE,IF(C' + r + '="","Address",""),IF(D' + r + '="","Phone",""),IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$D:$D,"")>0,"Tank status",""),IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$E:$E,"")>0,"Tank capacity",""))'
   ]]);
   ctx.state.clients.push({ id: id, name: name, row: r });
   return id;
@@ -227,6 +294,8 @@ function eventRow(id, ts, c, raw, st) {
   if (type === 'VEHICLE_ADD') note = c.vtype + (c.unit ? ' unit ' + c.unit : '');
   if (type === 'VEHICLE_UNIT') { type = 'VEHICLE_ADD'; note = 'Unit # ' + c.unit; }
   if (type === 'PRICE') note = c.prices.join(' / ');
+  if (type === 'HOSE_VOLUME') { type = 'SETTING'; note = c.hose + ' hose holds ' + c.gallons + ' gal'; c = Object.assign({}, c, { gallons: null, hose: '' }); }
+  if (type === 'CLIENT_PIN') { type = 'CLIENT'; note = 'Pinned at ' + c.lat + ', ' + c.lng; }
   row[EV.id] = id; row[EV.ts] = ts; row[EV.type] = type;
   row[EV.vehicle] = c.vehicleId || '';
   row[EV.client] = c.clientId || '';
@@ -251,6 +320,19 @@ function eventRow(id, ts, c, raw, st) {
 function resolvePending(ctx, rv) {
   var r = findRow(ctx.ev, rv.id);
   if (!r) return { id: rv.id, status: 'error', message: 'not found' };
+  var saved = loadPendingCmd(rv.id);
+  if (saved) {
+    var c = saved.cmd;
+    c[rv.field] = rv.value;
+    var old = ctx.ev.getRange(r, 1, 1, NCOL).getValues()[0];
+    var ts = old[EV.ts] instanceof Date ? old[EV.ts] : new Date();
+    var res = GB.resolve(c, ctx.state, ts);
+    var c2 = res.cmd;
+    ctx.ev.getRange(r, 1, 1, NCOL).setValues([eventRow(rv.id, ts, c2, saved.raw, res.ask ? 'PENDING' : 'OK')]);
+    if (res.ask) savePendingCmd(rv.id, c2, saved.raw);
+    else { dropPendingCmd(rv.id); hoseRows(ctx, rv.id, ts, c2, saved.raw); GB.apply(c2, ctx.state, ts); }
+    return { id: rv.id, status: res.ask ? 'pending' : 'ok', items: [{ rowId: rv.id, line: res.line, warnings: res.warnings, ask: res.ask }] };
+  }
   var col = { tank: EV.tank, hose: EV.hose, clientTankId: EV.ctank }[rv.field];
   if (col == null) return { id: rv.id, status: 'error', message: 'bad field' };
   ctx.ev.getRange(r, col + 1).setValue(rv.value);
@@ -263,10 +345,14 @@ function voidEntry(ctx, id) {
   var r = findRow(ctx.ev, id);
   if (!r) return { id: id, status: 'error', message: 'not found' };
   ctx.ev.getRange(r, EV.state + 1).setValue('VOID');
+  [id + '-r', id + '-f'].forEach(function (x) { var rr = findRow(ctx.ev, x); if (rr) ctx.ev.getRange(rr, EV.state + 1).setValue('VOID'); });
+  dropPendingCmd(id);
   return { id: id, status: 'void' };
 }
 
 function pendingAsk(state, row) {
+  var saved = loadPendingCmd(row[EV.id]);
+  if (saved) return GB.resolve(saved.cmd, state).ask;
   if (row[EV.type] !== 'SALE') return null;
   var cmd = { type: 'SALE', productId: row[EV.product], gallons: row[EV.gal], amount: row[EV.amount] === '' ? null : row[EV.amount],
               clientId: row[EV.client], clientTankId: row[EV.ctank] || null, tank: row[EV.tank] || null, hose: row[EV.hose] || null };
@@ -325,13 +411,14 @@ function buildState() {
     if (r[2] === 'Hose') { inHoses = true; continue; }
     if (!r[0] || String(r[0]).indexOf('V') !== 0) continue;
     if (!inHoses) { wagon.vehicleId = r[0]; wagon.tanks[r[2]] = { gal: Number(r[6]) || 0, cap: Number(r[3]) || 0, fuelId: r[13] || null }; }
-    else wagon.hoses[r[2]] = r[6] || null;
+    else { wagon.hoses[r[2]] = r[6] || null; wagon.hoseVol = wagon.hoseVol || {}; wagon.hoseVol[r[2]] = Number(r[7]) || 10; }
   }
 
-  var clients = rows('Clients', 15).filter(function (r) { return r[0] && r[7] !== false; }).map(function (r) {
+  var clients = rows('Clients', 18).filter(function (r) { return r[0] && r[7] !== false; }).map(function (r) {
     return { id: r[0], name: String(r[1]), address: String(r[2] || ''), phone: String(r[3] || ''), billing: String(r[4] || ''),
              gate: String(r[5] || ''), notes: String(r[6] || ''), status: String(r[8] || ''),
-             lastDelivery: r[10] instanceof Date ? r[10].toISOString() : '', deliveries: Number(r[11]) || 0 };
+             lastDelivery: r[10] instanceof Date ? r[10].toISOString() : '', deliveries: Number(r[11]) || 0,
+             lat: r[15] === '' ? null : Number(r[15]), lng: r[16] === '' ? null : Number(r[16]), pinSrc: String(r[17] || '') };
   });
   var ctanks = rows('Client tanks', 9).filter(function (r) { return r[0]; }).map(function (r) {
     return { id: r[0], clientId: r[1], productId: r[2], status: String(r[3] || ''), capacity: r[4] === '' ? '' : Number(r[4]),
@@ -339,7 +426,8 @@ function buildState() {
   });
 
   var state = { products: products, fuels: fuels, prices: prices, tiers: tiers.length ? tiers : [0, 100, 400.001],
-    vehicles: vehicles, wagon: wagon, clients: clients, ctanks: ctanks, clockedIn: false, milesToday: {}, pending: [] };
+    vehicles: vehicles, wagon: wagon, clients: clients, ctanks: ctanks, clockedIn: false, milesToday: {}, pending: [],
+    home: homeLatLng() };
   SNAP = state;
 
   var todayKey = Utilities.formatDate(new Date(), tz, 'yyyy-M-d');
@@ -350,6 +438,10 @@ function buildState() {
     if (r[EV.state] === 'OK') {
       if (t === 'TIME_IN') state.clockedIn = true;
       if (t === 'TIME_OUT') state.clockedIn = false;
+      if (t === 'SALE' && r[EV.ctank]) {
+        var ct = ctanks.filter(function (x) { return x.id === r[EV.ctank]; })[0];
+        if (ct) ct.lastGal = Number(r[EV.gal]) || ct.lastGal;
+      }
       if (t === 'MILES' && r[EV.ts] instanceof Date && Utilities.formatDate(r[EV.ts], tz, 'yyyy-M-d') === todayKey) {
         var m = state.milesToday[r[EV.vehicle]] || { date: todayKey, count: 0 };
         m.count++; state.milesToday[r[EV.vehicle]] = m;
@@ -362,7 +454,7 @@ function buildState() {
     }
   });
   state.recent = evs.slice(-40).filter(function (r) { return r[EV.id]; }).map(function (r) {
-    return { id: r[EV.id], ts: r[EV.ts] instanceof Date ? r[EV.ts].toISOString() : '', type: r[EV.type], raw: r[EV.raw], state: r[EV.state] };
+    return { id: r[EV.id], ts: r[EV.ts] instanceof Date ? r[EV.ts].toISOString() : '', type: r[EV.type], raw: r[EV.raw], state: r[EV.state], clientId: r[EV.client] };
   });
   return state;
 }
@@ -381,12 +473,13 @@ function askClaude(raw, state) {
     'Reply with JSON only: {"lines": ["..."]}. One line per separate thing he recorded. Never invent numbers, names or amounts he did not give.',
     'Shorthand forms:',
     '  clock | clock in | clock out',
-    '  <unit #> mileage <odometer>',
-    '  <ds|cs> <gallons> <product code> to <client name> $<amount> [t1|t2|t3]   (a delivery; hose ds=drive side, cs=curb side; leave out what he did not say)',
+    '  <unit #> mileage [start|end] <odometer>   (odometer may have a decimal, e.g. 263673.5)',
+    '  <ds|cs> <gallons> <product code> to <client name> $<amount> [@<custom $/gal>] [t1|t2|t3] [back [gallons]|mixed]   (a delivery; hose ds=drive side, cs=curb side; @ only when dispatch quoted a different price; back = he pumped the hose retains back into their tank, mixed = the retains went into the client\'s tank; leave out what he did not say)',
     '  <gallons> <product code> to t<1-3>   (loading the wagon)',
     '  set t<1-3> to <gallons> <product code>   |   set <ds|cs> to <product code>',
     '  note <client name> [<product code> tank] <text>',
-    '  <client name> address: <text> | phone: | billing account: | gate code:',
+    '  <client name> address: <text> | <client name> phone: <text>   (gate codes and anything else about a client go in a note)',
+    '  <ds|cs> holds <gallons>   (how much the hose line holds)',
     '  <client name> <product code> tank status: keep fill|will call   |   <client name> <product code> tank capacity: <gallons>',
     '  add tank <client name> <product code>   |   add vehicle <type> [unit #]   |   <vehicle type> unit #: <number>',
     '  <vehicle type or unit #> to <place> to <task>   |   price <product code> <t1> <t2> <t3>',

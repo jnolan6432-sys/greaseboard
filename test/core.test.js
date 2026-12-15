@@ -53,7 +53,7 @@ var s1 = run('Cs 100 hf2 to haystack $678.90');
 assert.equal(s1.cmd.tank, 'T3', 'HF2 comes from DD, only T3 holds DD');
 assert.ok(s1.isNewClient);
 assert.ok(s1.warnings.some(function (w) { return /Price sheet says \$605.90/.test(w); }));
-assert.equal(s1.chips.length, 6, 'all six missing-info chips for a new client');
+assert.equal(s1.chips.length, 4, 'address, phone, tank status, tank capacity chips for a new client');
 run('Cs 267 or to haystack $1232.12');
 assert.equal(state.wagon.tanks.T3.gal, 133);
 assert.equal(state.clients.length, 1, 'second Haystack sale matched the same client');
@@ -86,7 +86,9 @@ console.log('  asks: ' + r.ask.question + ' ' + r.ask.options.map(function (o) {
 
 console.log('\nHose contamination warning:');
 r = GB.resolve(GB.parse('ds 40 or to haystack t3', state), state, TS);
-assert.ok(r.warnings.some(function (w) { return /DS hose last ran UNL \(gasoline\)/.test(w); }));
+assert.equal(r.ask.field, 'hoseFate', 'hose holds a different fuel: ask where it went');
+r.cmd.hoseFate = 'client'; r = GB.resolve(r.cmd, state, TS);
+assert.ok(r.warnings.some(function (w) { return /DS hose holds UNL \(gasoline\)/.test(w); }));
 console.log('  ' + r.warnings.join(' | '));
 
 console.log('\nChips and client details:');
@@ -100,6 +102,36 @@ r = run('Pickup unit #: 214');
 assert.equal(state.vehicles[2].unit, '214');
 r = run('price hf1 6.019 5.979 5.939');
 assert.deepEqual(state.prices.P02, [6.019, 5.979, 5.939]);
+
+console.log('\nDay 1 fixes:');
+var mm = GB.parse('188 mileage 263673.5', state); assert.equal(mm.type, 'MILES'); assert.equal(mm.odometer, 263673.5);
+mm = GB.parse('end 188 mileage 263720.1', state); assert.equal(mm.milesKind, 'END'); assert.equal(mm.unit, '188');
+mm = GB.parse('188 mileage start 263,673', state); assert.equal(mm.milesKind, 'START'); assert.equal(mm.odometer, 263673);
+mm = GB.parse('mileage: 263673.5', state); assert.equal(mm.odometer, 263673.5);
+assert.equal(GB.companyRound(113.456), 113.46); assert.equal(GB.companyRound(113.455), 113.45);
+assert.equal(GB.companyRound(113.4559), 113.45); assert.equal(GB.saleTotal(6.069, 101.4), 615.40);
+var pr = GB.parse('unl prices 4.999, 4.959, 4.919', state); assert.deepEqual(pr.prices, [4.999, 4.959, 4.919]);
+var gn = GB.parse('haystack gate code: 1234', state); assert.equal(gn.type, 'NOTE'); assert.equal(gn.text, 'Gate code: 1234');
+// custom price
+state.wagon.hoses.CS = 'F04';
+var cpr = run('cs 50 or to haystack @5.10 t3');
+assert.ok(cpr.cmd.customPrice); assert.equal(cpr.cmd.amount, 255); assert.ok(/Custom price/.test(cpr.cmd.note));
+cpr = GB.resolve(GB.parse('cs 101.4 or to haystack @6.069 $615.39 t3', state), state, TS);
+assert.ok(cpr.warnings.some(function (w) { return /\$615\.40/.test(w); }), 'one-cent difference is flagged');
+// hose pumped back: CS holds DD; sell K2 from T1 through CS, pump the DD back into T3
+run('100 k to t1');
+var t1 = state.wagon.tanks.T1.gal, t3 = state.wagon.tanks.T3.gal;
+var hb = run('cs 50 k to haystack t1', { hoseFate: 'back' });
+assert.equal(hb.cmd.backTank, 'T3'); assert.equal(hb.cmd.backGal, 10);
+assert.equal(state.wagon.tanks.T1.gal, t1 - 60); assert.equal(state.wagon.tanks.T3.gal, t3 + 10);
+assert.equal(state.wagon.hoses.CS, 'F02');
+// typed amount on the meter, and into-client
+state.wagon.hoses.CS = 'F04';
+hb = run('cs 20 k to haystack t1 back 9.5'); assert.equal(hb.cmd.backGal, 9.5);
+state.wagon.hoses.CS = 'F04'; t1 = state.wagon.tanks.T1.gal;
+hb = run('cs 20 k to haystack t1 mixed'); assert.equal(state.wagon.tanks.T1.gal, t1 - 20);
+run('cs holds 12'); assert.equal(GB.hoseVol(state, 'CS'), 12);
+assert.equal(GB.cityOf('2969 sw ford ln, culver'), 'Culver'); assert.equal(GB.cityOf('12 Main St, Redmond, OR 97756'), 'Redmond');
 
 console.log('\nThings the phone hands to Claude:');
 ['dropped 2 cases def at the shop', 'Hank called, wants a fill on the red tank next week'].forEach(function (t) {

@@ -56,7 +56,8 @@ function recomputeWagon() {
       if (r[11] !== t) return;
       if (r[2] === 'ADJUST_TANK') { gal = r[8]; fuel = r[7] || fuel; }
       if (r[2] === 'LOAD') { gal += r[8]; fuel = r[7]; }
-      if (r[2] === 'SALE') gal -= r[8];
+      if (r[2] === 'SALE' || r[2] === 'HOSE_FILL') gal -= r[8];
+      if (r[2] === 'HOSE_RETURN') gal += r[8];
     });
     rows.push(['V01', '188', t, caps[t], '', '', gal, '', '', '', '', '', '', fuel]);
   });
@@ -64,7 +65,7 @@ function recomputeWagon() {
   ['DS', 'CS'].forEach(function (h) {
     var f = '';
     ev.forEach(function (r) { if (r[12] === h && (r[2] === 'SALE' || r[2] === 'ADJUST_HOSE')) f = r[7]; });
-    rows.push(['V01', '188', h, '', '', '', f]);
+    rows.push(['V01', '188', h, '', '', '', f, 10]);
   });
   sheets['Wagon'].data = rows;
 }
@@ -72,7 +73,8 @@ var sandbox = {
   console: console,
   SpreadsheetApp: { getActive: function () { return { getSheetByName: function (n) { return sheets[n]; }, getSpreadsheetTimeZone: function () { return 'America/Los_Angeles'; } }; }, flush: function () { recomputeWagon(); } },
   Utilities: { formatDate: function (d) { return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); } },
-  PropertiesService: { getScriptProperties: function () { return { getProperty: function (k) { return props[k] || null; } }; } },
+  PropertiesService: { getScriptProperties: function () { return { getProperty: function (k) { return props[k] || null; }, setProperty: function (k, v) { props[k] = v; }, deleteProperty: function (k) { delete props[k]; } }; } },
+  Maps: { newGeocoder: function () { return { setRegion: function () { return this; }, geocode: function () { return { results: [{ geometry: { location: { lat: 44.5, lng: -121.2 } } }] }; } }; } },
   LockService: { getScriptLock: function () { return { waitLock: function () {}, releaseLock: function () {} }; } },
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: function (t) { return { text: t, setMimeType: function () { return this; } }; } },
   UrlFetchApp: { fetch: function (url, opt) {

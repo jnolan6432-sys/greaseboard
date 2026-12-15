@@ -1,4 +1,4 @@
-/* Greaseboard phone app: terminal thread, offline queue, wagon and client views. */
+/* Greaseboard phone app: terminal thread, offline queue, State page, and the clients page with the itinerary. */
 (function () {
   'use strict';
 
@@ -13,6 +13,10 @@
   var thread = LS.get('thread', []);             // bubbles, newest last
   var localAsk = LS.get('localAsk', {});         // entries waiting for an answer on this phone
   var lastSync = LS.get('lastSync', null);
+  var itin = LS.get('itin', { stops: [], manual: false });  // itinerary: stays on the phone, carried over day to day
+  var here = LS.get('here', null);                          // last phone location {lat, lng, acc, ts}
+  var viewDay = null;                                       // terminal day shown; null = today
+  var stickBottom = true;
   var state;                                      // base + queued entries
   var inflight = false;
 
@@ -25,7 +29,7 @@
     queue.entries.forEach(function (e) { if (e.cmd) GB.apply(e.cmd, state, e.ts); });
   }
   function save() {
-    LS.set('queue', queue); LS.set('thread', thread.slice(-300)); LS.set('localAsk', localAsk);
+    LS.set('queue', queue); LS.set('thread', thread.slice(-600)); LS.set('localAsk', localAsk); LS.set('itin', itin);
   }
 
   // ---------- helpers ----------
@@ -34,6 +38,17 @@
   function newId() { return 'E' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
   function hhmm(ts) { var d = new Date(ts); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
   function dayOf(ts) { return new Date(ts).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); }
+  function dayKey(ts) { var d = ts ? new Date(ts) : new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+
+  // ---------- phone location (for client pins) ----------
+  function refreshHere() {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(function (p) {
+      here = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: p.coords.accuracy, ts: Date.now() };
+      LS.set('here', here);
+    }, function () {}, { enableHighAccuracy: true, maximumAge: 60000, timeout: 15000 });
+  }
+  function freshHere() { return here && Date.now() - here.ts < 5 * 60000 && here.acc < 150 ? here : null; }
   function bubble(id) { for (var i = thread.length - 1; i >= 0; i--) if (thread[i].id === id && thread[i].kind === 'sys') return thread[i]; return null; }
   function meBubble(id) { for (var i = thread.length - 1; i >= 0; i--) if (thread[i].id === id && thread[i].kind === 'me') return thread[i]; return null; }
 
@@ -50,6 +65,8 @@
     var id = newId(), ts = new Date().toISOString();
     thread.push({ kind: 'me', id: id, text: text, ts: ts });
     var cmd = GB.parse(text, state);
+    if (cmd && (cmd.type === 'SALE' || cmd.type === 'CLIENT_PIN')) { var h = freshHere(); if (h) { cmd.lat = h.lat; cmd.lng = h.lng; } }
+    stickBottom = true; viewDay = null;
     if (cmd) {
       var r = GB.resolve(cmd, state, ts);
       if (r.ask) {
@@ -70,9 +87,11 @@
     derive();
     var b = bubble(id), data = { kind: 'sys', id: id, ts: ts, line: r.line, warnings: r.warnings, chips: r.chips, ask: null, status: 'queued' };
     if (b) Object.assign(b, data); else thread.push(data);
+    if (cmd.type === 'SALE') stopDone(cmd.clientId, cmd.clientName, ts);
   }
 
   function answer(id, field, value) {
+    stickBottom = true;
     var la = localAsk[id];
     if (la) {
       la.cmd[field] = value;
@@ -135,6 +154,9 @@
       base = out.state; LS.set('base', base);
       lastSync = new Date().toISOString(); LS.set('lastSync', lastSync);
       adoptServerPending(out.state.pending || []);
+      (out.state.recent || []).forEach(function (e) {
+        if (e.type === 'SALE' && e.state === 'OK' && e.ts) stopDone(e.clientId, null, e.ts);
+      });
       derive(); save(); render();
       if (queue.entries.length || queue.resolves.length || queue.voids.length) flush();
     }).catch(function () {
@@ -171,18 +193,28 @@
 
   // ---------- rendering ----------
   function render() {
-    renderThread(); renderWagon(); renderClients(); setPill();
+    renderThread(); renderState(); renderClients(); setPill();
     var lk = locked();
     $('lockBanner').hidden = !lk;
     $('entry').disabled = lk; $('sendBtn').disabled = lk;
   }
 
   function renderThread() {
-    var el = $('thread'), html = [], lastDay = '';
-    if (!thread.length) html.push('<div class="empty">Type an entry the way you\'d text it.<br>Example: <b>cs 100 hf2 to haystack $678.90</b></div>');
-    thread.forEach(function (b) {
-      var d = dayOf(b.ts);
-      if (d !== lastDay) { html.push('<div class="day">' + esc(d) + '</div>'); lastDay = d; }
+    var el = $('thread'), html = [];
+    var today = dayKey(), show = viewDay || today;
+    var nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80, keepTop = el.scrollTop;
+    var days = [];
+    thread.forEach(function (b) { var k = dayKey(b.ts); if (days.indexOf(k) < 0) days.push(k); });
+    var older = days.filter(function (k) { return dayTs(k) < dayTs(show); });
+    var prev = older.length ? older[older.length - 1] : null;
+    var nav = '<div class="daynav">';
+    if (prev) nav += '<button type="button" class="chip" data-day="' + prev + '">‹ ' + esc(dayOf(firstTs(prev))) + '</button>';
+    nav += '<span class="dayname">' + (show === today ? 'Today' : esc(dayOf(firstTs(show)))) + '</span>';
+    if (show !== today) nav += '<button type="button" class="chip" data-day="' + today + '">Today ›</button>';
+    html.push(nav + '</div>');
+    var list = thread.filter(function (b) { return dayKey(b.ts) === show || (b.kind === 'sys' && b.ask && !b.void); });
+    if (!list.length) html.push('<div class="empty">' + (show === today ? 'Nothing yet today. Type an entry the way you\'d text it.<br>Example: <b>cs 100 hf2 to haystack $678.90</b>' : 'Nothing logged that day.') + '</div>');
+    list.forEach(function (b) {
       if (b.kind === 'me') {
         html.push('<div class="me' + (b.void ? ' void' : '') + '">' + esc(b.text) + '<span class="t">' + hhmm(b.ts) + '</span></div>');
         return;
@@ -203,7 +235,7 @@
       if (b.chips && b.chips.length && !b.void) {
         h += '<div class="chips">' + b.chips.map(function (c) { return '<button type="button" class="chip" data-fill="' + esc(c.fill) + '">+ ' + esc(c.label) + '</button>'; }).join('') + '</div>';
       }
-      if (!b.void && !b.ask && b.status !== 'reading') {
+      if (!b.void && !b.ask && !b.note && b.status !== 'reading') {
         var st = b.status === 'synced' ? '<span class="status ok">✓ in sheet</span>' :
                  b.status === 'error' ? '<span class="status">Not saved</span>' : '<span class="status">Saved on phone</span>';
         h += '<div class="acts">' + st + '<button type="button" class="fix" data-fix="' + esc(b.id) + '">✎ Fix</button></div>';
@@ -212,72 +244,169 @@
       html.push(h + '</div>');
     });
     el.innerHTML = html.join('');
-    el.scrollTop = el.scrollHeight;
+    // Only jump to the newest entry after you send or answer something, or if you were already at the bottom.
+    if (stickBottom || nearBottom) el.scrollTop = el.scrollHeight; else el.scrollTop = keepTop;
+    stickBottom = false;
   }
+  function dayTs(k) { var p = k.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]).getTime(); }
+  function firstTs(k) { for (var i = 0; i < thread.length; i++) if (dayKey(thread[i].ts) === k) return thread[i].ts; return dayTs(k); }
 
   function fuelTag(fuelId) {
     var f = (state.fuels || {})[fuelId];
     return f ? '<span class="fuel ' + esc(f.cls) + '">' + esc(f.code) + '</span>' : '<span class="fuel">—</span>';
   }
 
-  function renderWagon() {
+  function renderState() {
     var w = state.wagon || { tanks: {}, hoses: {} }, h = [];
     var unit = (state.vehicles || []).filter(function (v) { return v.id === w.vehicleId; })[0];
-    h.push('<div class="card"><h3>Unit ' + esc(unit && unit.unit || '') + ' tanks</h3>');
+    function hoseBox(k) {
+      return '<div class="hose"><div class="hname">' + k + '</div>' + (w.hoses[k] ? fuelTag(w.hoses[k]) : '<span class="fuel">—</span>') +
+        '<div class="hgal">' + GB.hoseVol(state, k) + ' gal</div></div>';
+    }
+    h.push('<div class="card wagon"><h3>Unit ' + esc(unit && unit.unit || '') + ' · cab → rear</h3><div class="rig">' + hoseBox('DS') + '<div class="tanks">');
     var keys = Object.keys(w.tanks).sort();
     if (!keys.length) h.push('<div class="empty">Connect to your sheet to load the wagon.</div>');
     keys.forEach(function (k) {
       var t = w.tanks[k], f = (state.fuels || {})[t.fuelId] || {}, pct = t.cap ? Math.max(0, Math.min(100, t.gal / t.cap * 100)) : 0;
-      h.push('<div class="tankrow"><div class="tname">' + esc(k) + '</div><div>' + fuelTag(t.fuelId) +
-        '<div class="bar" style="margin-top:6px"><i class="' + esc(f.cls || '') + '" style="width:' + pct.toFixed(0) + '%"></i></div></div>' +
-        '<div class="tgal">' + Math.round(t.gal) + '<small>of ' + (t.cap || '?') + '</small></div></div>');
+      h.push('<div class="tank"><div class="trow"><b>' + esc(k) + '</b>' + fuelTag(t.fuelId) +
+        '<span class="tgal">' + Math.round(t.gal) + '<small>/' + (t.cap || '?') + '</small></span></div>' +
+        '<div class="bar"><i class="' + esc(f.cls || '') + '" style="width:' + pct.toFixed(0) + '%"></i></div></div>');
     });
-    h.push('</div><div class="card"><h3>Hoses</h3>');
-    ['DS', 'CS'].forEach(function (k) {
-      h.push('<div class="kv"><span>' + (k === 'DS' ? 'Drive side' : 'Curb side') + '</span><span>' + (w.hoses[k] ? fuelTag(w.hoses[k]) : '—') + '</span></div>');
+    h.push('</div>' + hoseBox('CS') + '</div></div>');
+    // prices, all tiers
+    var tiers = state.tiers || [0, 100, 400.001];
+    var lab = tiers.map(function (t, i) {
+      var lo = Math.round(t), hi = tiers[i + 1] != null ? Math.round(tiers[i + 1]) : null;
+      return i === 0 ? '&lt;' + hi : hi == null ? '&gt;' + lo : lo + '–' + hi;
     });
-    h.push('</div><div class="card"><h3>Today</h3>');
-    h.push('<div class="kv"><span>Clock</span><span>' + (state.clockedIn ? 'In' : 'Out') + '</span></div>');
+    h.push('<div class="card prices"><table><thead><tr><th></th>' + lab.map(function (l) { return '<th>' + l + '</th>'; }).join('') + '</tr></thead><tbody>');
+    (state.products || []).forEach(function (p) {
+      var pr = (state.prices || {})[p.id] || [], f = (state.fuels || {})[p.fuelId] || {};
+      h.push('<tr><td><span class="fuel ' + esc(f.cls || '') + '">' + esc(p.code) + '</span></td>' +
+        tiers.map(function (t, i) { return '<td>' + (pr[i] != null ? Number(pr[i]).toFixed(3) : '—') + '</td>'; }).join('') + '</tr>');
+    });
+    h.push('</tbody></table></div>');
     var mt = (state.milesToday || {})[w.vehicleId];
-    h.push('<div class="kv"><span>Mileage readings</span><span>' + (mt ? mt.count : 0) + '</span></div>');
-    h.push('<div class="kv"><span>Last sync</span><span>' + (lastSync ? hhmm(lastSync) : 'never') + '</span></div></div>');
-    $('wagonBody').innerHTML = h.join('');
+    h.push('<div class="today">' + (state.clockedIn ? 'Clocked in' : 'Clocked out') + ' · ' + (mt ? mt.count : 0) + ' mileage reading' + ((mt ? mt.count : 0) === 1 ? '' : 's') +
+      ' · Synced ' + (lastSync ? hhmm(lastSync) : 'never') + '</div>');
+    $('stateBody').innerHTML = h.join('');
   }
 
-  var openClient = null;
+  // ---------- itinerary + clients ----------
+  var openClient = null, openStop = null, listOpen = false;
+
+  function clientOf(stop) {
+    return (stop.clientId && GB.clientById(state, stop.clientId)) || GB.clientByName(state, stop.name) || null;
+  }
+  function defaultNeeds(c) {
+    var needs = {};
+    if (!c) return needs;
+    (state.ctanks || []).filter(function (t) { return t.clientId === c.id; }).forEach(function (t) {
+      var p = GB.productById(state, t.productId), f = p && p.fuelId;
+      if (f) needs[f] = (needs[f] || 0) + (Number(t.lastGal) || 0);
+    });
+    return needs;
+  }
+  function onItin(c) { return itin.stops.some(function (s) { return clientOf(s) === c; }); }
+  function addStop(c, name) {
+    if (c && onItin(c)) return;
+    itin.stops.push({ id: 'S' + Date.now().toString(36), clientId: c ? c.id : null, name: c ? c.name : name, needs: defaultNeeds(c), added: new Date().toISOString() });
+    if (!itin.manual) autoOrder(); save(); renderClients();
+  }
+  function stopLoc(s) {
+    var c = clientOf(s);
+    return c && c.lat != null ? { lat: c.lat, lng: c.lng } : {};
+  }
+  function autoOrder() {
+    var withLoc = itin.stops.map(function (s) { var l = stopLoc(s); return { s: s, lat: l.lat, lng: l.lng }; });
+    itin.stops = GBRoute.order(withLoc).map(function (x) { return x.s; });
+    itin.manual = false;
+  }
+  // A completed sale takes its client off the itinerary. Stops with no sale carry over to the next day.
+  function stopDone(clientId, clientName, saleTs) {
+    var before = itin.stops.length;
+    itin.stops = itin.stops.filter(function (s) {
+      if (saleTs && s.added && new Date(saleTs) < new Date(s.added)) return true;   // sale was before the stop was added
+      var c = clientOf(s);
+      if (clientId && (s.clientId === clientId || (c && c.id === clientId))) return false;
+      if (clientName && GB.norm(s.name) === GB.norm(clientName)) return false;
+      return true;
+    });
+    if (itin.stops.length !== before) LS.set('itin', itin);
+  }
+  function needsText(needs) {
+    var parts = Object.keys(needs || {}).filter(function (f) { return needs[f] > 0; })
+      .map(function (f) { return GB.fuelCode(state, f) + ' ' + Math.round(needs[f]); });
+    return parts.length ? parts.join(' · ') : 'gal?';
+  }
+
   function renderClients() {
-    var q = GB.norm($('clientSearch').value);
     if (openClient) {
-      var c = GB.clientById(state, openClient);
-      if (c) { $('clientList').hidden = true; $('clientSearch').hidden = true; $('clientCard').hidden = false; $('clientCard').innerHTML = clientCard(c); return; }
+      var oc = GB.clientById(state, openClient);
+      if (oc) { $('itinWrap').hidden = true; $('clientCard').hidden = false; $('clientCard').innerHTML = clientCard(oc); return; }
       openClient = null;
     }
-    $('clientList').hidden = false; $('clientSearch').hidden = false; $('clientCard').hidden = true;
-    var list = (state.clients || []).filter(function (c) { return !q || GB.norm(c.name).indexOf(q) >= 0; })
-      .sort(function (a, b) { return a.name.localeCompare(b.name); });
-    if (!list.length) { $('clientList').innerHTML = '<div class="empty">' + (q ? 'No match.' : 'No clients yet. They\'re added as you deliver.') + '</div>'; return; }
-    $('clientList').innerHTML = list.map(function (c) {
-      var st = c.status || statusOf(c.id), miss = GB.chipsForClient(state, c.id).length;
-      return '<button type="button" class="client" data-client="' + esc(c.id) + '"><span class="nm">' + esc(c.name) +
-        '<span class="sub">' + esc(c.address || 'No address yet') + (miss ? ' · ' + miss + ' missing' : '') + '</span></span>' +
-        '<span class="badge ' + (st === 'Keep-fill' ? 'kf' : st === 'Will-call' ? 'wc' : '') + '">' + esc(st || 'Not set') + '</span></button>';
-    }).join('');
+    $('itinWrap').hidden = false; $('clientCard').hidden = true;
+    // itinerary
+    var h = [];
+    if (!itin.stops.length) h.push('<div class="empty small">No stops yet. Tap a client below, or type a name in the box.</div>');
+    itin.stops.forEach(function (s, i) {
+      var c = clientOf(s), city = c ? GB.cityOf(c.address) : '';
+      var noPin = !(c && c.lat != null);
+      h.push('<div class="stop" data-idx="' + i + '"><span class="handle" data-handle="' + i + '">≡</span>' +
+        '<button type="button" class="sname" data-stopcard="' + esc(s.id) + '"><b>' + esc(s.name) + '</b><span class="sub">' + esc(city || (c ? 'No city yet' : 'New')) +
+        (noPin ? ' · no pin' : '') + '</span></button>' +
+        '<button type="button" class="needs" data-needs="' + esc(s.id) + '">' + esc(needsText(s.needs)) + '</button>' +
+        '<button type="button" class="x" data-unstop="' + esc(s.id) + '" aria-label="Remove">×</button></div>');
+      if (openStop === s.id) {
+        var fuels = Object.keys(state.fuels || {});
+        h.push('<div class="neededit">' + fuels.map(function (f) {
+          return '<label>' + esc(GB.fuelCode(state, f)) + '<input type="number" inputmode="decimal" min="0" data-need="' + esc(s.id) + '" data-fuel="' + esc(f) + '" value="' + (s.needs[f] ? Math.round(s.needs[f]) : '') + '" placeholder="0"></label>';
+        }).join('') + '</div>');
+      }
+    });
+    // totals against what's on board
+    var tot = {};
+    itin.stops.forEach(function (s) { Object.keys(s.needs || {}).forEach(function (f) { tot[f] = (tot[f] || 0) + (Number(s.needs[f]) || 0); }); });
+    var onboard = {};
+    var tanks = (state.wagon || {}).tanks || {};
+    Object.keys(tanks).forEach(function (k) { var t = tanks[k]; if (t.fuelId) onboard[t.fuelId] = (onboard[t.fuelId] || 0) + t.gal; });
+    var totH = Object.keys(tot).filter(function (f) { return tot[f] > 0; }).map(function (f) {
+      var short = tot[f] > (onboard[f] || 0);
+      return '<span class="' + (short ? 'short' : '') + '">' + esc(GB.fuelCode(state, f)) + ' ' + Math.round(tot[f]) + ' / ' + Math.round(onboard[f] || 0) + '</span>';
+    });
+    $('itinTotals').innerHTML = totH.length ? 'Need / on board: ' + totH.join(' ') : '';
+    $('reorder').hidden = !itin.manual || itin.stops.length < 2;
+    $('itinList').innerHTML = h.join('');
+
+    // client list (alphabetical for now)
+    var q = GB.norm($('clientSearch').value);
+    var all = (state.clients || []).slice().sort(function (a, b) { return a.name.localeCompare(b.name); });
+    var list = all.filter(function (c) { return !q || GB.norm(c.name).indexOf(q) >= 0; });
+    $('listToggle').textContent = (listOpen || q ? '▾' : '▸') + ' All clients (' + all.length + ')';
+    if (!(listOpen || q)) { $('clientList').innerHTML = ''; return; }
+    var lh = list.map(function (c) {
+      var miss = GB.chipsForClient(state, c.id).length, inIt = onItin(c);
+      return '<div class="client"><button type="button" class="nm" data-addstop="' + esc(c.id) + '">' + esc(c.name) +
+        '<span class="sub">' + esc(GB.cityOf(c.address) || c.address || 'No address yet') + (miss ? ' · ' + miss + ' missing' : '') + (inIt ? ' · on itinerary' : '') + '</span></button>' +
+        '<button type="button" class="open" data-client="' + esc(c.id) + '">›</button></div>';
+    });
+    if (q && !list.some(function (c) { return GB.norm(c.name) === q; }))
+      lh.push('<button type="button" class="newstop" data-newstop="1">+ Add "' + esc($('clientSearch').value.trim()) + '" as a new stop</button>');
+    if (!lh.length) lh.push('<div class="empty small">No clients yet. They\'re added as you deliver.</div>');
+    $('clientList').innerHTML = lh.join('');
   }
-  function statusOf(clientId) {
-    var ts = (state.ctanks || []).filter(function (t) { return t.clientId === clientId; });
-    if (ts.some(function (t) { return t.status === 'Keep-fill'; })) return 'Keep-fill';
-    if (ts.some(function (t) { return t.status === 'Will-call'; })) return 'Will-call';
-    return 'Not set';
-  }
+
   function clientCard(c) {
-    var h = '<button type="button" class="back" data-back="1">‹ All clients</button><h2 class="cname">' + esc(c.name) + '</h2>';
-    var maps = c.address ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(c.address) : '#';
+    var h = '<button type="button" class="back" data-back="1">‹ Clients</button><h2 class="cname">' + esc(c.name) + '</h2>';
+    var dest = c.lat != null ? c.lat + ',' + c.lng : c.address;
+    var maps = dest ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest) : '#';
     var tel = c.phone ? 'tel:' + c.phone.replace(/[^\d+]/g, '') : '#';
-    h += '<div class="btns"><a href="' + esc(tel) + '" class="' + (c.phone ? '' : 'dis') + '">Call</a><a href="' + esc(maps) + '" target="_blank" rel="noopener" class="' + (c.address ? '' : 'dis') + '">Navigate</a></div>';
+    h += '<div class="btns"><a href="' + esc(tel) + '" class="' + (c.phone ? '' : 'dis') + '">Call</a><a href="' + esc(maps) + '" target="_blank" rel="noopener" class="' + (dest ? '' : 'dis') + '">Navigate</a>' +
+      '<button type="button" data-pin="' + esc(c.id) + '">📍 Pin here</button></div>';
     h += '<div class="card"><div class="kv"><span>Address</span><span>' + esc(c.address || '—') + '</span></div>' +
       '<div class="kv"><span>Phone</span><span>' + esc(c.phone || '—') + '</span></div>' +
-      '<div class="kv"><span>Gate code</span><span>' + esc(c.gate || '—') + '</span></div>' +
-      '<div class="kv"><span>Billing account</span><span>' + esc(c.billing || '—') + '</span></div>' +
+      '<div class="kv"><span>Map pin</span><span>' + (c.lat == null ? 'None yet' : c.pinSrc === 'gps' ? 'From a delivery' : 'From the address') + '</span></div>' +
       (c.notes ? '<div class="kv"><span>Notes</span><span>' + esc(c.notes) + '</span></div>' : '') +
       (c.lastDelivery ? '<div class="kv"><span>Last delivery</span><span>' + esc(dayOf(c.lastDelivery)) + '</span></div>' : '') + '</div>';
     var tanks = (state.ctanks || []).filter(function (t) { return t.clientId === c.id; });
@@ -286,7 +415,7 @@
     tanks.forEach(function (t) {
       var p = GB.productById(state, t.productId) || { code: t.productId };
       h += '<div class="kv"><span><b style="color:var(--text)">' + esc(p.code) + '</b>' + (t.notes ? ' · ' + esc(t.notes) : '') +
-        (t.capacity ? ' · ' + esc(t.capacity) + ' gal' : '') + '</span><span class="badge ' + (t.status === 'Keep-fill' ? 'kf' : t.status === 'Will-call' ? 'wc' : '') + '">' +
+        (t.capacity ? ' · ' + esc(t.capacity) + ' gal' : '') + (t.lastGal ? ' · last ' + Math.round(t.lastGal) + ' gal' : '') + '</span><span class="badge ' + (t.status === 'Keep-fill' ? 'kf' : t.status === 'Will-call' ? 'wc' : '') + '">' +
         esc(t.status || 'Not set') + '</span></div>';
     });
     h += '</div>';
@@ -295,6 +424,26 @@
       return '<button type="button" class="chip" data-fill="' + esc(ch.fill) + '">+ ' + esc(ch.label) + '</button>'; }).join('') + '</div>';
     return h;
   }
+
+  // Drag a stop by its ≡ handle to change the order.
+  var drag = null;
+  function dragStart(e, idx) {
+    e.preventDefault();
+    drag = { idx: idx, y: e.clientY };
+    var row = document.querySelector('.stop[data-idx="' + idx + '"]'); if (row) row.classList.add('dragging');
+  }
+  function dragMove(e) {
+    if (!drag) return;
+    var rows = Array.prototype.slice.call(document.querySelectorAll('#itinList .stop'));
+    var to = drag.idx;
+    rows.forEach(function (r, i) { var b = r.getBoundingClientRect(); if (e.clientY > b.top && e.clientY < b.bottom) to = i; });
+    if (to !== drag.idx) {
+      var s = itin.stops.splice(drag.idx, 1)[0]; itin.stops.splice(to, 0, s);
+      drag.idx = to; itin.manual = true; openStop = null; renderClients();
+      var row = document.querySelector('.stop[data-idx="' + to + '"]'); if (row) row.classList.add('dragging');
+    }
+  }
+  function dragEnd() { if (!drag) return; drag = null; save(); renderClients(); }
 
   // ---------- settings ----------
   function openSettings(msg) {
@@ -314,12 +463,28 @@
   }
 
   // ---------- events ----------
+  var VIEWS = ['terminal', 'state', 'clients'];
   function show(view) {
     document.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('on', t.dataset.view === view); });
     document.querySelectorAll('.view').forEach(function (v) { v.classList.toggle('on', v.id === view); });
-    if (view === 'terminal') { var t = $('thread'); t.scrollTop = t.scrollHeight; }
   }
+  function current() { var v = document.querySelector('.view.on'); return v ? v.id : 'terminal'; }
   function fill(text) { show('terminal'); var i = $('entry'); i.value = text; i.focus(); i.setSelectionRange(text.length, text.length); }
+  function pinHere(clientId) {
+    var c = GB.clientById(state, clientId); if (!c) return;
+    $('entry').value = '';
+    if (freshHere()) { show('terminal'); send(c.name + ' pin here'); return; }
+    if (!navigator.geolocation) { alertLine('This phone can\'t share its location.'); return; }
+    navigator.geolocation.getCurrentPosition(function (p) {
+      here = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: p.coords.accuracy, ts: Date.now() };
+      LS.set('here', here); show('terminal'); send(c.name + ' pin here');
+    }, function () { alertLine('Location is off. Allow location for this app, then tap Pin here again.'); },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  }
+  function alertLine(text) {
+    thread.push({ kind: 'sys', id: newId(), ts: new Date().toISOString(), line: '', warnings: [text], status: 'note', void: false, note: true });
+    stickBottom = true; save(); show('terminal'); render();
+  }
 
   document.addEventListener('click', function (e) {
     var t = e.target.closest('button, a');
@@ -328,11 +493,67 @@
     else if (t.dataset.ans) answer(t.dataset.ans, t.dataset.field, t.dataset.val);
     else if (t.dataset.fill) fill(t.dataset.fill);
     else if (t.dataset.fix) fix(t.dataset.fix);
+    else if (t.dataset.day) { viewDay = t.dataset.day === dayKey() ? null : t.dataset.day; stickBottom = true; renderThread(); }
     else if (t.dataset.client) { openClient = t.dataset.client; renderClients(); $('clients').scrollTop = 0; }
+    else if (t.dataset.stopcard) {
+      var st = itin.stops.filter(function (x) { return x.id === t.dataset.stopcard; })[0], sc = st && clientOf(st);
+      if (sc) { openClient = sc.id; renderClients(); $('clients').scrollTop = 0; }
+      else { openStop = openStop === t.dataset.stopcard ? null : t.dataset.stopcard; renderClients(); }
+    }
     else if (t.dataset.back) { openClient = null; renderClients(); }
+    else if (t.dataset.addstop) addStop(GB.clientById(state, t.dataset.addstop));
+    else if (t.dataset.newstop) { var nm = $('clientSearch').value.trim(); if (nm) { addStop(null, nm.replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); })); $('clientSearch').value = ''; renderClients(); } }
+    else if (t.dataset.unstop) { itin.stops = itin.stops.filter(function (x) { return x.id !== t.dataset.unstop; }); save(); renderClients(); }
+    else if (t.dataset.needs) { openStop = openStop === t.dataset.needs ? null : t.dataset.needs; renderClients(); }
+    else if (t.dataset.pin) pinHere(t.dataset.pin);
+    else if (t.id === 'listToggle') { listOpen = !listOpen; renderClients(); }
+    else if (t.id === 'reorder') { autoOrder(); save(); renderClients(); }
   });
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.dataset && t.dataset.need) {
+      var st = itin.stops.filter(function (x) { return x.id === t.dataset.need; })[0];
+      if (st) { var v = parseFloat(t.value); if (v > 0) st.needs[t.dataset.fuel] = v; else delete st.needs[t.dataset.fuel]; save(); renderClients(); }
+    }
+  });
+  document.addEventListener('pointerdown', function (e) {
+    var hd = e.target.closest && e.target.closest('[data-handle]');
+    if (hd) dragStart(e, +hd.dataset.handle);
+  });
+  document.addEventListener('pointermove', dragMove);
+  document.addEventListener('pointerup', dragEnd);
+  document.addEventListener('pointercancel', dragEnd);
+
+  // Swipe left/right between pages.
+  var sw = null;
+  $('main').addEventListener('touchstart', function (e) {
+    if (e.touches.length !== 1 || e.target.closest('input, [data-handle], .neededit')) { sw = null; return; }
+    sw = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+  }, { passive: true });
+  $('main').addEventListener('touchend', function (e) {
+    if (!sw || drag) return;
+    var dx = e.changedTouches[0].clientX - sw.x, dy = e.changedTouches[0].clientY - sw.y;
+    if (Math.abs(dx) > 70 && Math.abs(dy) < 50 && Date.now() - sw.t < 700) {
+      var i = VIEWS.indexOf(current()) + (dx < 0 ? 1 : -1);
+      if (i >= 0 && i < VIEWS.length) show(VIEWS[i]);
+    }
+    sw = null;
+  }, { passive: true });
+
   $('entryForm').addEventListener('submit', function (e) { e.preventDefault(); var i = $('entry'); var v = i.value; i.value = ''; send(v); });
+  $('entry').addEventListener('focus', refreshHere);
   $('clientSearch').addEventListener('input', renderClients);
+  $('clientSearch').addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    var v = $('clientSearch').value.trim(); if (!v) return;
+    var q = GB.norm(v), hits = (state.clients || []).filter(function (c) { return GB.norm(c.name).indexOf(q) >= 0; });
+    var exact = (state.clients || []).filter(function (c) { return GB.norm(c.name) === q; })[0];
+    if (exact || hits.length === 1) addStop(exact || hits[0]);
+    else if (!hits.length) addStop(null, v.replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }));
+    else return;
+    $('clientSearch').value = ''; $('clientSearch').blur(); renderClients();
+  });
   $('settingsBtn').addEventListener('click', function () { openSettings(); });
   $('syncPill').addEventListener('click', function () { if (!cfg.url) openSettings(); else flush(); });
   $('setCancel').addEventListener('click', function () { $('settings').close(); });
@@ -348,5 +569,5 @@
   if (!cfg.url) openSettings('Paste the web app URL from Apps Script and your PIN.');
   else flush();
 
-  window.GBApp = { state: function () { return state; }, send: send };
+  window.GBApp = { state: function () { return state; }, send: send, itin: function () { return itin; }, show: show };
 })();

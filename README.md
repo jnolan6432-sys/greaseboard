@@ -38,27 +38,41 @@ On github.com, open the `greaseboard` repo → **Settings** → **Pages**. Under
 
 Delete the rows marked `Example` in the sheet's Events, Clients and Client tanks tabs, then set your actual tank levels in the app, e.g. `set t1 to 0 or`, `set t2 to 0 unl`, `set t3 to 0 or`.
 
+## The three pages
+
+Swipe left or right to move between them.
+
+- **Terminal:** one day at a time. The chip at the top opens the previous day. It only jumps to the newest entry after you send or answer something.
+- **State:** the wagon's three tanks (cab to rear) with the DS hose on the left and CS on the right, every price tier, and today's clock and mileage. No scrolling.
+- **Clients:** the itinerary on top, then the search box and the client list. Tap a client to add a stop, › to open their card. A stop drops off when you log a sale to that client; stops without a sale carry over. Stops are ordered as a counterclockwise loop from the shop (east of US-97 going north, west of it coming back), and you can drag ≡ to change the order.
+
+Totals are rounded the company way: every decimal counts, then the cents round up only when the third decimal is 6–9.
+
 ## Updating the backend later
 
-After changing `Code.gs` or `Core.gs`: **Deploy → Manage deployments → ✎ → Version: New version → Deploy**. The URL stays the same.
+After changing `Code.gs` or `Core.gs`: paste both files in again, then **Deploy → Manage deployments → ✎ → Version: New version → Deploy**. The URL stays the same. If Google asks for permission again (the backend now looks up client addresses on the map), run `testSetup` once and approve it.
 
 ## What you can type
 
 | Entry | Example |
 |---|---|
 | Clock in/out | `clock` |
-| Mileage (start/end worked out from the day) | `188 mileage 667789` |
+| Mileage (start/end worked out from the day) | `188 mileage 263673.5` · `end 188 mileage 263720.1` |
 | Load the wagon | `200 unl to t2` |
 | Delivery | `cs 100 hf2 to haystack $678.90` (add `t3` to pick the tank yourself) |
+| Delivery at a dispatch price | `cs 100 hf2 to haystack @5.10` (marked Custom price) |
+| Hose held a different fuel | the app asks; or add `back` (`back 9.5` with the meter reading) or `mixed` to the delivery |
+| How much a hose holds | `ds holds 11` |
+| Pin a client to where you're standing | `haystack pin here` (or 📍 on the client card) |
 | Set a tank by hand (break in the chain) | `set t1 to 200 or` |
 | Set a hose by hand | `set ds to k` |
 | Note | `note haystack or tank is red` |
-| Client details | `haystack address: 4410 Fivemile Rd` · `haystack phone: …` · `haystack gate code: …` · `haystack billing account: …` |
+| Client details | `haystack address: 4410 Fivemile Rd, Terrebonne` · `haystack phone: …` (gate codes go in a note) |
 | Tank details | `haystack or tank status: keep fill` · `haystack or tank capacity: 500` |
 | Second tank, same product | `add tank haystack or` |
 | Vehicles | `add vehicle pickup` · `pickup unit #: 214` |
 | Work without a sale | `pickup to the dalles to pick up oil order` |
-| Price update | `price hf1 6.019 5.979 5.939` |
+| Price update | `price hf1 6.019 5.979 5.939` · `unl prices 4.999, 4.959, 4.919` |
 
 Anything else is read by Claude when you have signal, and the confirmation shows how it was read.
 
@@ -67,6 +81,7 @@ Anything else is read by Claude when you have signal, and the confirmation shows
 ```
 node test/core.test.js       # the parser on real example entries
 node test/backend.test.js    # Code.gs against an in-memory sheet
+node test/route.test.js      # itinerary stop order
 node test/mockserver.js      # app + fake backend at http://localhost:8765 (URL …/exec, PIN 4321)
 ```
 

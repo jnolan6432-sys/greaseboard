@@ -1,6 +1,6 @@
 // Keeps the app itself on the phone so it opens with no signal.
-var CACHE = 'greaseboard-v1';
-var FILES = ['./', 'index.html', 'app.css', 'app.js', 'core.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+var CACHE = 'greaseboard-v2';
+var FILES = ['./', 'index.html', 'app.css', 'app.js', 'core.js', 'route.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));

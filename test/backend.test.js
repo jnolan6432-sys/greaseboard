@@ -51,7 +51,8 @@ var sandbox = {
   console: console,
   SpreadsheetApp: { getActive: function () { return { getSheetByName: function (n) { return sheets[n]; }, getSpreadsheetTimeZone: function () { return 'America/Los_Angeles'; } }; }, flush: function () {} },
   Utilities: { formatDate: function (d) { return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); } },
-  PropertiesService: { getScriptProperties: function () { return { getProperty: function (k) { return props[k] || null; } }; } },
+  PropertiesService: { getScriptProperties: function () { return { getProperty: function (k) { return props[k] || null; }, setProperty: function (k, v) { props[k] = v; }, deleteProperty: function (k) { delete props[k]; } }; } },
+  Maps: { newGeocoder: function () { return { setRegion: function () { return this; }, geocode: function () { return { results: [{ geometry: { location: { lat: 44.5, lng: -121.2 } } }] }; } }; } },
   LockService: { getScriptLock: function () { return { waitLock: function () {}, releaseLock: function () {} }; } },
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: function (t) { return { text: t, setMimeType: function () { return this; } }; } },
   UrlFetchApp: { fetch: function (url, opt) {
@@ -131,6 +132,32 @@ assert.equal(sheets['Client tanks'].cell(3, 3), 'P05', 'OR tank created by the n
 assert.equal(sheets['Client tanks'].cell(3, 6), 'Red');
 assert.equal(sheets['Vehicles'].cell(4, 2), '214');
 assert.equal(sheets['Prices'].cell(2, 2), 'P02');
+
+assert.equal(sheets['Clients'].cell(2, 18), 'address', 'address looked up for a map pin');
+
+// 5b. Day 1 fixes: decimal mileage, hose pumped back (asked by the server), GPS pin from a sale
+out = post({ entries: [{ id: 'Ejjj', ts: '2026-12-14T17:20:00Z', raw: '188 mileage 263673.5', cmd: null }] });
+var mrow = sheets['Events'].data[sheets['Events'].getLastRow() - 1];
+assert.deepEqual([mrow[2], mrow[3], mrow[13], mrow[14]], ['MILES', 'V01', 263673.5, 'START']);
+// CS holds DD; a K2 sale through CS from T2? use UNL from T2 so the hose fuel differs
+out = post({ entries: [{ id: 'Ekkk', ts: '2026-12-14T17:30:00Z', raw: 'cs 20 unl to haystack $106.98', cmd: null }] });
+assert.equal(out.results[0].status, 'pending');
+assert.equal(out.state.pending[0].ask.field, 'hoseFate');
+out = post({ resolves: [{ id: 'Ekkk', field: 'hoseFate', value: 'back' }] });
+assert.equal(out.results[0].items[0].ask.field, 'backTank', 'two DD tanks: asks which one');
+out = post({ resolves: [{ id: 'Ekkk', field: 'backTank', value: 'T3' }] });
+assert.equal(out.results[0].status, 'ok', JSON.stringify(out.results[0]));
+var evs = sheets['Events'].data;
+var types = evs.slice(-3).map(function (x) { return x[0] + ':' + x[2] + ':' + x[11] + ':' + x[8]; });
+assert.deepEqual(types, ['Ekkk:SALE:T2:20', 'Ekkk-r:HOSE_RETURN:T3:10', 'Ekkk-f:HOSE_FILL:T2:10']);
+assert.equal(props.pending_Ekkk, undefined, 'saved command cleaned up');
+var sc = GB.parse('ds 10 unl to haystack $53.49', out.state); var sr = GB.resolve(sc, out.state);
+sr.cmd.lat = 44.51; sr.cmd.lng = -121.22; sr.cmd.clientName = 'Haystack';
+out = post({ entries: [{ id: 'Elll', ts: '2026-12-14T17:40:00Z', raw: 'ds 10 unl to haystack $53.49', cmd: sr.cmd }] });
+assert.deepEqual([sheets['Clients'].cell(2, 16), sheets['Clients'].cell(2, 18)], [44.51, 'gps']);
+assert.equal(out.state.clients[0].pinSrc, 'gps');
+post({ voids: ['Ekkk'] });
+assert.equal(evs[evs.length - 2][15], 'VOID', 'pump-back rows voided with their sale');
 
 // 6. Void
 out = post({ voids: ['Eccc'] });
