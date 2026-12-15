@@ -563,7 +563,14 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden) flush(); });
   setInterval(flush, 30000);
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) { reg.update(); });
+    // When a new version takes over, reload once so it shows right away.
+    var hadController = !!navigator.serviceWorker.controller, reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (hadController && !reloaded && !locked()) { reloaded = true; location.reload(); }
+    });
+  }
 
   derive(); render();
   if (!cfg.url) openSettings('Paste the web app URL from Apps Script and your PIN.');
