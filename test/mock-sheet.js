@@ -64,7 +64,7 @@ function recomputeWagon() {
   rows.push([]); rows.push(['Vehicle ID', 'Unit', 'Hose']);
   ['DS', 'CS'].forEach(function (h) {
     var f = '';
-    ev.forEach(function (r) { if (r[12] === h && (r[2] === 'SALE' || r[2] === 'ADJUST_HOSE')) f = r[7]; });
+    ev.forEach(function (r) { if (r[12] === h && (r[2] === 'SALE' || r[2] === 'ADJUST_HOSE' || r[2] === 'HOSE_FILL')) f = r[7]; });
     rows.push(['V01', '188', h, '', '', '', f, 10]);
   });
   sheets['Wagon'].data = rows;

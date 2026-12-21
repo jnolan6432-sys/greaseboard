@@ -17,24 +17,24 @@
     <button id="settingsBtn" class="iconbtn" type="button" aria-label="Settings">⚙</button>
   </header>
   <nav class="tabs" role="tablist">
+    <button class="tab" data-view="state" role="tab">Fuel</button>
     <button class="tab on" data-view="terminal" role="tab">Terminal</button>
-    <button class="tab" data-view="state" role="tab">State</button>
-    <button class="tab" data-view="clients" role="tab">Clients</button>
+    <button class="tab" data-view="clients" role="tab">Itinerary</button>
   </nav>
 
-  <main id="main">
+  <main id="main"><div id="track" class="track">
+    <section id="state" class="view">
+      <div id="stateBody"></div>
+    </section>
+
     <section id="terminal" class="view on">
       <div id="thread" class="thread" aria-live="polite"></div>
       <div id="lockBanner" class="lock" hidden>Answer the question above first.</div>
-      <form id="entryForm" class="entry" autocomplete="off">
-        <input id="entry" type="text" enterkeyhint="send" autocapitalize="off" autocorrect="on" spellcheck="true"
-               placeholder="cs 100 hf2 to haystack $678.90">
-        <button id="sendBtn" type="submit">Send</button>
-      </form>
-    </section>
-
-    <section id="state" class="view">
-      <div id="stateBody"></div>
+      <div class="entry">
+        <textarea id="entry" rows="1" enterkeyhint="send" autocomplete="off" autocapitalize="off" autocorrect="on" spellcheck="true"
+                  data-lpignore="true" data-form-type="other" placeholder="cs 100 hf2 to haystack $678.90"></textarea>
+        <button id="sendBtn" type="button">Send</button>
+      </div>
     </section>
 
     <section id="clients" class="view">
@@ -42,25 +42,25 @@
         <div class="ihead"><h3>Itinerary</h3><button type="button" id="reorder" class="chip" hidden>Re-order route</button></div>
         <div id="itinList"></div>
         <div id="itinTotals" class="totals"></div>
-        <input id="clientSearch" class="search" type="search" enterkeyhint="go" autocomplete="off" placeholder="Search, or add a new client / stop">
+        <textarea id="clientSearch" class="search" rows="1" enterkeyhint="go" autocomplete="off" autocapitalize="words" spellcheck="false" data-lpignore="true" data-form-type="other" placeholder="Search, or add a new client / stop"></textarea>
         <button type="button" id="listToggle" class="listtoggle">▸ All clients</button>
         <div id="clientList"></div>
       </div>
       <div id="clientCard" hidden></div>
     </section>
-  </main>
+  </div></main>
 
   <dialog id="settings">
     <form method="dialog" id="settingsForm">
       <h2>Connect to your sheet</h2>
       <label>Web app URL
-        <input id="setUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" required>
+        <input id="setUrl" type="url" autocomplete="off" data-lpignore="true" placeholder="https://script.google.com/macros/s/…/exec" required>
       </label>
       <label>PIN
-        <input id="setPin" type="password" inputmode="numeric" required>
+        <input id="setPin" type="text" class="pin" inputmode="numeric" autocomplete="off" data-lpignore="true" required>
       </label>
       <p id="setMsg" class="msg"></p>
-      <p class="ver">App version 2026-12-15 (State · Itinerary)</p>
+      <p class="ver">App version 2026-12-21 (swipe · cycle · new client)</p>
       <div class="row">
         <button type="button" id="setCancel" class="ghost">Cancel</button>
         <button type="submit" id="setSave">Save and connect</button>

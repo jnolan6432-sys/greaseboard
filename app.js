@@ -398,7 +398,7 @@
   }
 
   function clientCard(c) {
-    var h = '<button type="button" class="back" data-back="1">‹ Clients</button><h2 class="cname">' + esc(c.name) + '</h2>';
+    var h = '<button type="button" class="back" data-back="1">‹ Itinerary</button><h2 class="cname">' + esc(c.name) + '</h2>';
     var dest = c.lat != null ? c.lat + ',' + c.lng : c.address;
     var maps = dest ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest) : '#';
     var tel = c.phone ? 'tel:' + c.phone.replace(/[^\d+]/g, '') : '#';
@@ -463,13 +463,21 @@
   }
 
   // ---------- events ----------
-  var VIEWS = ['terminal', 'state', 'clients'];
-  function show(view) {
+  var VIEWS = ['state', 'terminal', 'clients'];   // Fuel · Terminal · Itinerary, left to right
+  function trackTo(px, animate) {
+    var tr = $('track');
+    tr.classList.toggle('snap', !!animate);
+    tr.style.transform = 'translateX(' + px + 'px)';
+  }
+  function show(view, animate) {
+    var i = Math.max(0, VIEWS.indexOf(view));
     document.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('on', t.dataset.view === view); });
     document.querySelectorAll('.view').forEach(function (v) { v.classList.toggle('on', v.id === view); });
+    trackTo(-i * $('main').clientWidth, animate !== false);
   }
+  window.addEventListener('resize', function () { show(current(), false); });
   function current() { var v = document.querySelector('.view.on'); return v ? v.id : 'terminal'; }
-  function fill(text) { show('terminal'); var i = $('entry'); i.value = text; i.focus(); i.setSelectionRange(text.length, text.length); }
+  function fill(text) { show('terminal'); var i = $('entry'); i.value = text; sizeEntry(); i.focus(); i.setSelectionRange(text.length, text.length); }
   function pinHere(clientId) {
     var c = GB.clientById(state, clientId); if (!c) return;
     $('entry').value = '';
@@ -524,28 +532,51 @@
   document.addEventListener('pointerup', dragEnd);
   document.addEventListener('pointercancel', dragEnd);
 
-  // Swipe left/right between pages.
+  // Swipe between pages like home screen pages: the page follows your finger, and a short flick
+  // or a drag past a quarter of the screen moves to the next one. Mostly-sideways is enough.
   var sw = null;
   $('main').addEventListener('touchstart', function (e) {
-    if (e.touches.length !== 1 || e.target.closest('input, [data-handle], .neededit')) { sw = null; return; }
-    sw = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    if (e.touches.length !== 1 || drag || e.target.closest('textarea, input, [data-handle], .neededit, dialog')) { sw = null; return; }
+    sw = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), dir: null, i: VIEWS.indexOf(current()), w: $('main').clientWidth };
   }, { passive: true });
-  $('main').addEventListener('touchend', function (e) {
+  $('main').addEventListener('touchmove', function (e) {
     if (!sw || drag) return;
-    var dx = e.changedTouches[0].clientX - sw.x, dy = e.changedTouches[0].clientY - sw.y;
-    if (Math.abs(dx) > 70 && Math.abs(dy) < 50 && Date.now() - sw.t < 700) {
-      var i = VIEWS.indexOf(current()) + (dx < 0 ? 1 : -1);
-      if (i >= 0 && i < VIEWS.length) show(VIEWS[i]);
+    var dx = e.touches[0].clientX - sw.x, dy = e.touches[0].clientY - sw.y;
+    if (!sw.dir) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      sw.dir = Math.abs(dx) > Math.abs(dy) * 0.8 ? 'x' : 'y';
+    }
+    if (sw.dir !== 'x') return;
+    e.preventDefault();
+    var edge = (sw.i === 0 && dx > 0) || (sw.i === VIEWS.length - 1 && dx < 0);
+    sw.dx = dx;
+    trackTo(-sw.i * sw.w + (edge ? dx * 0.3 : dx), false);
+  }, { passive: false });
+  function swipeEnd() {
+    if (!sw) return;
+    if (sw.dir === 'x') {
+      var dx = sw.dx || 0, v = dx / Math.max(1, Date.now() - sw.t), i = sw.i;
+      if ((Math.abs(dx) > sw.w * 0.25 || (Math.abs(v) > 0.3 && Math.abs(dx) > 24))) i += dx < 0 ? 1 : -1;
+      show(VIEWS[Math.max(0, Math.min(VIEWS.length - 1, i))], true);
     }
     sw = null;
-  }, { passive: true });
+  }
+  $('main').addEventListener('touchend', swipeEnd, { passive: true });
+  $('main').addEventListener('touchcancel', swipeEnd, { passive: true });
 
-  $('entryForm').addEventListener('submit', function (e) { e.preventDefault(); var i = $('entry'); var v = i.value; i.value = ''; send(v); });
+  // The entry box is a one-line textarea, not a form field, so Android doesn't offer its autofill bar.
+  function submitEntry() { var i = $('entry'); var v = i.value.replace(/\n/g, ' '); i.value = ''; sizeEntry(); send(v); }
+  function sizeEntry() { var i = $('entry'); i.style.height = 'auto'; i.style.height = Math.min(Math.max(i.scrollHeight, 48), 100) + 'px'; }
+  $('sendBtn').addEventListener('click', submitEntry);
+  $('entry').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitEntry(); } });
+  $('entry').addEventListener('input', function () { if (/\n/.test($('entry').value)) submitEntry(); else sizeEntry(); });
   $('entry').addEventListener('focus', refreshHere);
-  $('clientSearch').addEventListener('input', renderClients);
-  $('clientSearch').addEventListener('keydown', function (e) {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
+  $('clientSearch').addEventListener('input', function () {
+    if (/\n/.test($('clientSearch').value)) { $('clientSearch').value = $('clientSearch').value.replace(/\n/g, ''); searchEnter(); }
+    else renderClients();
+  });
+  $('clientSearch').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); searchEnter(); } });
+  function searchEnter() {
     var v = $('clientSearch').value.trim(); if (!v) return;
     var q = GB.norm(v), hits = (state.clients || []).filter(function (c) { return GB.norm(c.name).indexOf(q) >= 0; });
     var exact = (state.clients || []).filter(function (c) { return GB.norm(c.name) === q; })[0];
@@ -553,7 +584,7 @@
     else if (!hits.length) addStop(null, v.replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }));
     else return;
     $('clientSearch').value = ''; $('clientSearch').blur(); renderClients();
-  });
+  }
   $('settingsBtn').addEventListener('click', function () { openSettings(); });
   $('syncPill').addEventListener('click', function () { if (!cfg.url) openSettings(); else flush(); });
   $('setCancel').addEventListener('click', function () { $('settings').close(); });
@@ -572,7 +603,7 @@
     });
   }
 
-  derive(); render();
+  derive(); render(); show('terminal', false);
   if (!cfg.url) openSettings('Paste the web app URL from Apps Script and your PIN.');
   else flush();
 

@@ -98,14 +98,13 @@ function processEntry(ctx, en) {
   return out;
 }
 
-// A sale whose hose was pumped back gets two more rows: the old fuel back into its tank, and the
-// new fuel that refilled the hose. Both count in the Wagon tab's tank math.
+// A hose cycle is two rows: the main row puts the hose's old fuel into the destination tank
+// (HOSE_RETURN), and a '-f' row draws the refill from the source tank (HOSE_FILL). Both count in
+// the Wagon tab's tank math, and HOSE_FILL sets the hose's fuel.
 function hoseRows(ctx, rowId, ts, c, raw) {
-  if (c.type !== 'SALE' || c.hoseFate !== 'back' || !c.backTank || !c.backGal) return;
-  var base = { vehicleId: c.vehicleId, gallons: c.backGal, hose: c.hose };
-  var back = Object.assign({}, base, { type: 'HOSE_RETURN', tank: c.backTank, fuelId: c.hoseOldFuel, note: 'Hose pumped back (from ' + rowId + ')' });
-  var fill = Object.assign({}, base, { type: 'HOSE_FILL', tank: c.tank, fuelId: c.fuelId, note: 'Refilled the hose (from ' + rowId + ')' });
-  ctx.ev.appendRow(eventRow(rowId + '-r', ts, back, raw, 'OK'));
+  if (c.type !== 'HOSE_CYCLE') return;
+  var fill = { type: 'HOSE_FILL', vehicleId: c.vehicleId, gallons: c.gallons, hose: c.hose, tank: c.srcTank, fuelId: c.fuelId,
+               note: 'Refilled the ' + c.hose + ' hose (from ' + rowId + ')' };
   ctx.ev.appendRow(eventRow(rowId + '-f', ts, fill, raw, 'OK'));
 }
 
@@ -138,7 +137,7 @@ function remapIds(ctx, c) {
 
 // ---------- writes beyond the Events row ----------
 function sideEffects(ctx, c, ts) {
-  var needsClient = ['SALE', 'TANK_ADD'].indexOf(c.type) >= 0 ||
+  var needsClient = ['SALE', 'TANK_ADD', 'CLIENT_ADD'].indexOf(c.type) >= 0 ||
     (['NOTE', 'TANK_STATUS', 'TANK_CAPACITY'].indexOf(c.type) >= 0 && c.clientName);
   if (needsClient && !c.clientId && c.clientName) c.clientId = createClient(ctx, c.clientName);
   if (ctx.pendingMap) { ctx.idMap[ctx.pendingMap] = c.clientId; ctx.pendingMap = null; }
@@ -295,6 +294,8 @@ function eventRow(id, ts, c, raw, st) {
   if (type === 'VEHICLE_UNIT') { type = 'VEHICLE_ADD'; note = 'Unit # ' + c.unit; }
   if (type === 'PRICE') note = c.prices.join(' / ');
   if (type === 'HOSE_VOLUME') { type = 'SETTING'; note = c.hose + ' hose holds ' + c.gallons + ' gal'; c = Object.assign({}, c, { gallons: null, hose: '' }); }
+  if (type === 'HOSE_CYCLE') { type = 'HOSE_RETURN'; c = Object.assign({}, c, { fuelId: c.hoseOldFuel || '', hose: '' }); }
+  if (type === 'CLIENT_ADD') { type = 'CLIENT'; note = 'New client: ' + (c.clientName || ''); }
   if (type === 'CLIENT_PIN') { type = 'CLIENT'; note = 'Pinned at ' + c.lat + ', ' + c.lng; }
   row[EV.id] = id; row[EV.ts] = ts; row[EV.type] = type;
   row[EV.vehicle] = c.vehicleId || '';
@@ -474,7 +475,9 @@ function askClaude(raw, state) {
     'Shorthand forms:',
     '  clock | clock in | clock out',
     '  <unit #> mileage [start|end] <odometer>   (odometer may have a decimal, e.g. 263673.5)',
-    '  <ds|cs> <gallons> <product code> to <client name> $<amount> [@<custom $/gal>] [t1|t2|t3] [back [gallons]|mixed]   (a delivery; hose ds=drive side, cs=curb side; @ only when dispatch quoted a different price; back = he pumped the hose retains back into their tank, mixed = the retains went into the client\'s tank; leave out what he did not say)',
+    '  <ds|cs> <gallons> <product code> to <client name> $<amount> [@<custom $/gal>] [t1|t2|t3]   (a delivery; hose ds=drive side, cs=curb side; @ only when dispatch quoted a different price; leave out what he did not say)',
+    '  cycle <ds|cs> into t<1-3> with t<1-3> [gallons]   (pumping the hose contents back into the first tank, refilling the hose from the second)',
+    '  new client <name>',
     '  <gallons> <product code> to t<1-3>   (loading the wagon)',
     '  set t<1-3> to <gallons> <product code>   |   set <ds|cs> to <product code>',
     '  note <client name> [<product code> tank] <text>',

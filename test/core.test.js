@@ -86,9 +86,9 @@ console.log('  asks: ' + r.ask.question + ' ' + r.ask.options.map(function (o) {
 
 console.log('\nHose contamination warning:');
 r = GB.resolve(GB.parse('ds 40 or to haystack t3', state), state, TS);
-assert.equal(r.ask.field, 'hoseFate', 'hose holds a different fuel: ask where it went');
-r.cmd.hoseFate = 'client'; r = GB.resolve(r.cmd, state, TS);
+assert.ok(!r.ask, 'a sale never asks about the hose');
 assert.ok(r.warnings.some(function (w) { return /DS hose holds UNL \(gasoline\)/.test(w); }));
+assert.ok(r.warnings.some(function (w) { return /About 10 gal UNL from the DS hose went into Haystack's tank/.test(w); }));
 console.log('  ' + r.warnings.join(' | '));
 
 console.log('\nChips and client details:');
@@ -118,18 +118,27 @@ var cpr = run('cs 50 or to haystack @5.10 t3');
 assert.ok(cpr.cmd.customPrice); assert.equal(cpr.cmd.amount, 255); assert.ok(/Custom price/.test(cpr.cmd.note));
 cpr = GB.resolve(GB.parse('cs 101.4 or to haystack @6.069 $615.39 t3', state), state, TS);
 assert.ok(cpr.warnings.some(function (w) { return /\$615\.40/.test(w); }), 'one-cent difference is flagged');
-// hose pumped back: CS holds DD; sell K2 from T1 through CS, pump the DD back into T3
+// hose cycling is its own entry: CS holds DD; push it into T3 using K2 from T1
 run('100 k to t1');
-var t1 = state.wagon.tanks.T1.gal, t3 = state.wagon.tanks.T3.gal;
-var hb = run('cs 50 k to haystack t1', { hoseFate: 'back' });
-assert.equal(hb.cmd.backTank, 'T3'); assert.equal(hb.cmd.backGal, 10);
-assert.equal(state.wagon.tanks.T1.gal, t1 - 60); assert.equal(state.wagon.tanks.T3.gal, t3 + 10);
-assert.equal(state.wagon.hoses.CS, 'F02');
-// typed amount on the meter, and into-client
 state.wagon.hoses.CS = 'F04';
-hb = run('cs 20 k to haystack t1 back 9.5'); assert.equal(hb.cmd.backGal, 9.5);
+var t1 = state.wagon.tanks.T1.gal, t3 = state.wagon.tanks.T3.gal;
+['cycle CS into t3 with t1', 'cycle cs t1 to t3', 'cycle cs to t3 from t1'].forEach(function (t) {
+  var cc = GB.parse(t, state); assert.equal(cc.type, 'HOSE_CYCLE', t); assert.equal(cc.tank, 'T3', t); assert.equal(cc.srcTank, 'T1', t);
+});
+var cy = run('cycle CS into t3 with t1');
+assert.equal(state.wagon.tanks.T3.gal, t3 + 10); assert.equal(state.wagon.tanks.T1.gal, t1 - 10); assert.equal(state.wagon.hoses.CS, 'F02');
+assert.equal(GB.parse('cycle ds into t1 with t3 9.5', state).gallons, 9.5);
+cy = GB.resolve(GB.parse('cycle cs into t2 with t1', state), state, TS);
+assert.ok(cy.warnings.some(function (w) { return /Nothing changes/.test(w); }), 'hose already holds the source fuel');
+// a sale without cycling: tank drops by the sale only, hose takes the sale fuel
 state.wagon.hoses.CS = 'F04'; t1 = state.wagon.tanks.T1.gal;
-hb = run('cs 20 k to haystack t1 mixed'); assert.equal(state.wagon.tanks.T1.gal, t1 - 20);
+var hb = run('cs 20 k to haystack t1');
+assert.equal(state.wagon.tanks.T1.gal, t1 - 20); assert.equal(state.wagon.hoses.CS, 'F02');
+// new client
+var nc = run('new client Palmer - Shop');
+assert.equal(nc.cmd.type, 'CLIENT_ADD'); assert.ok(nc.isNewClient); assert.equal(nc.chips.length, 2);
+assert.ok(GB.clientByName(state, 'palmer - shop'));
+assert.equal(run('new client palmer - shop').line, 'Palmer - Shop · already on file');
 run('cs holds 12'); assert.equal(GB.hoseVol(state, 'CS'), 12);
 assert.equal(GB.cityOf('2969 sw ford ln, culver'), 'Culver'); assert.equal(GB.cityOf('12 Main St, Redmond, OR 97756'), 'Redmond');
 

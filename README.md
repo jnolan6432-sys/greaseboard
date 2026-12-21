@@ -40,11 +40,13 @@ Delete the rows marked `Example` in the sheet's Events, Clients and Client tanks
 
 ## The three pages
 
-Swipe left or right to move between them.
+Left to right: **Fuel · Terminal · Itinerary**. Swipe to move between them; the page follows your finger.
 
 - **Terminal:** one day at a time. The chip at the top opens the previous day. It only jumps to the newest entry after you send or answer something.
-- **State:** the wagon's three tanks (cab to rear) with the DS hose on the left and CS on the right, every price tier, and today's clock and mileage. No scrolling.
-- **Clients:** the itinerary on top, then the search box and the client list. Tap a client to add a stop, › to open their card. A stop drops off when you log a sale to that client; stops without a sale carry over. Stops are ordered as a counterclockwise loop from the shop (east of US-97 going north, west of it coming back), and you can drag ≡ to change the order.
+- **Fuel:** the wagon's three tanks (cab to rear) with the DS hose on the left and CS on the right, every price tier, and today's clock and mileage. No scrolling.
+- **Itinerary:** the itinerary on top, then the search box and the client list. Tap a client to add a stop, › to open their card. A stop drops off when you log a sale to that client; stops without a sale carry over. Stops are ordered as a counterclockwise loop from the shop (east of US-97 going north, west of it coming back), and you can drag ≡ to change the order.
+
+A delivery through a hose that held another fuel never asks anything: the tank drops by the gallons sold, the hose takes the new fuel, and the confirmation notes that about 10 gal of the old fuel went into the client's tank. If you pumped it back instead, log that first with `cycle`.
 
 Totals are rounded the company way: every decimal counts, then the cents round up only when the third decimal is 6–9.
 
@@ -61,7 +63,8 @@ After changing `Code.gs` or `Core.gs`: paste both files in again, then **Deploy 
 | Load the wagon | `200 unl to t2` |
 | Delivery | `cs 100 hf2 to haystack $678.90` (add `t3` to pick the tank yourself) |
 | Delivery at a dispatch price | `cs 100 hf2 to haystack @5.10` (marked Custom price) |
-| Hose held a different fuel | the app asks; or add `back` (`back 9.5` with the meter reading) or `mixed` to the delivery |
+| Cycle a hose (push what's in it back into its tank) | `cycle cs into t1 with t3` · `cycle cs t3 to t1` · `cycle cs to t1 from t3` (adds the hose's gallons to T1, draws them from T3; add a number for the meter reading) |
+| New client | `new client Palmer - Shop` |
 | How much a hose holds | `ds holds 11` |
 | Pin a client to where you're standing | `haystack pin here` (or 📍 on the client card) |
 | Set a tank by hand (break in the chain) | `set t1 to 200 or` |
