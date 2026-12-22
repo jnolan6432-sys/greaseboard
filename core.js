@@ -20,15 +20,42 @@ var GB = (function () {
   // a short one ("VJ89+J2 Brothers") still works for Navigate.
   var OLC = '23456789CFGHJMPQRVWX';
   var PLUS_RE = /\b([23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{0,3})\b/i;
-  function plusDecode(code) {
-    var c = String(code || '').toUpperCase().replace(/\s.*$/, '');
-    if (!/^[23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2,3}$/.test(c)) return null;
+  var PLUS_REF = { lat: 44.2726, lng: -121.1739 };   // the shop in Redmond: short codes are taken as nearby
+  function plusEncode(lat, lng) {
+    var a = lat + 90, o = lng + 180, res = 20, out = '';
+    for (var i = 0; i < 5; i++) {
+      var da = Math.min(19, Math.floor(a / res + 1e-9)), dn = Math.min(19, Math.floor(o / res + 1e-9));
+      out += OLC[da] + OLC[dn]; a -= da * res; o -= dn * res; res /= 20;
+      if (i === 3) out += '+';
+    }
+    return out;
+  }
+  // Any plus code -> a full code. A short one ("XJHQ+P5M") is completed from the nearest match to ref.
+  function plusFull(code, ref) {
+    var c = String(code || '').toUpperCase().trim();
+    if (/\s/.test(c) && !/^\S{8}\+/.test(c)) return null;   // a short code with a town: leave it to Google
+    c = c.replace(/\s.*$/, '');
+    var m = c.match(/^([23456789CFGHJMPQRVWX]{2,8})\+([23456789CFGHJMPQRVWX]{2,3})$/);
+    if (!m || m[1].length % 2) return null;
+    if (m[1].length === 8) return c;
+    ref = ref && ref.lat != null ? ref : PLUS_REF;
+    var pad = 8 - m[1].length, res = Math.pow(20, 2 - pad / 2);
+    var guess = plusEncode(ref.lat, ref.lng).replace('+', '').slice(0, pad) + m[1];
+    var d = plusDecode(guess.slice(0, 8) + '+' + m[2].slice(0, 2));
+    if (!d) return null;
+    if (d.lat < ref.lat - res / 2) d.lat += res; else if (d.lat > ref.lat + res / 2) d.lat -= res;
+    if (d.lng < ref.lng - res / 2) d.lng += res; else if (d.lng > ref.lng + res / 2) d.lng -= res;
+    return plusEncode(d.lat, d.lng) + m[2].slice(2);
+  }
+  function plusDecode(code, ref) {
+    var c = plusFull(code, ref);
+    if (!c) return null;
     var d = c.replace('+', ''), lat = -90, lng = -180, res = 20;
     for (var i = 0; i < 10 && i < d.length; i += 2) {
       lat += OLC.indexOf(d[i]) * res; lng += OLC.indexOf(d[i + 1]) * res;
       if (i < 8) res /= 20;
     }
-    // d is 10 chars here (11th, if any, only refines further); centre of the last cell
+    // centre of the 10-digit cell (an 11th digit only refines it a little further)
     return { lat: Math.round((lat + res / 2) * 1e6) / 1e6, lng: Math.round((lng + res / 2) * 1e6) / 1e6 };
   }
 
@@ -683,9 +710,9 @@ var GB = (function () {
   function navTarget(c) {
     if (!c) return '';
     if (c.plusCode) {
-      var pc = String(c.plusCode).trim();
-      if (!/\s/.test(pc) && !plusDecode(pc) && cityOf(c.address)) pc += ' ' + cityOf(c.address);
-      return pc;
+      var pc = String(c.plusCode).trim(), full = /^\S{8}\+/.test(pc);
+      if (!full && !/\s/.test(pc) && cityOf(c.address)) return pc + ' ' + cityOf(c.address);   // Google finds it near that town
+      return full || /\s/.test(pc) ? pc : (plusFull(pc) || pc);
     }
     if (c.lat != null && c.lng != null && c.lat !== '' ) return c.lat + ',' + c.lng;
     return c.address || '';
@@ -784,7 +811,7 @@ var GB = (function () {
     product: product, productById: productById, clientByName: clientByName, clientById: clientById,
     fuelCode: fuelCode, money: money, gal: gal, norm: norm, tierPrice: tierPrice,
     companyRound: companyRound, saleTotal: saleTotal, hoseVol: hoseVol, cityOf: cityOf,
-    plusDecode: plusDecode, splitNewClient: splitNewClient, navTarget: navTarget, dayLog: dayLog
+    plusDecode: plusDecode, plusFull: plusFull, splitNewClient: splitNewClient, navTarget: navTarget, dayLog: dayLog
   };
 })();
 if (typeof module !== 'undefined') module.exports = GB;

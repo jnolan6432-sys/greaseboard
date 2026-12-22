@@ -174,3 +174,5 @@ table.dl td.ok { color: var(--ok); } table.dl td.off { color: var(--bad); }
 table.dl.miles { width: auto; min-width: 60%; }
 .dlnote { color: var(--dim); font-size: 13px; }
 .chip.go { border-style: solid; color: var(--accent); border-color: var(--accent); }
+
+.oldbanner { background: #3a1f1f; color: #ffb3b3; border-bottom: 1px solid var(--bad); padding: 8px 12px; font-size: 13px; }

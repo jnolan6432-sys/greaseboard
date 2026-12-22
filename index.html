@@ -28,6 +28,7 @@
     </section>
 
     <section id="terminal" class="view on">
+      <div id="oldBanner" class="oldbanner" hidden>⚠ The sheet is running an old backend, so new clients, plus codes and the day log won't save. In Apps Script, paste the new Code.gs and Core.gs, then Deploy → Manage deployments → ✎ → Version: New version → Deploy.</div>
       <div id="thread" class="thread" aria-live="polite"></div>
       <div id="lockBanner" class="lock" hidden>Answer the question above first.</div>
       <div class="entry">
@@ -62,7 +63,7 @@
         <input id="setPin" type="text" class="pin" inputmode="numeric" autocomplete="off" data-lpignore="true" required>
       </label>
       <p id="setMsg" class="msg"></p>
-      <p class="ver">App version 2026-12-22b (return key · day log · plus codes · work)</p>
+      <p class="ver">App version 2026-12-22c (return key · day log · plus codes · work · backend check)</p>
       <div class="row">
         <button type="button" id="setCancel" class="ghost">Cancel</button>
         <button type="submit" id="setSave">Save and connect</button>

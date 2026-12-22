@@ -147,6 +147,9 @@
     p.className = 'pill ok'; p.textContent = '● Synced';
   }
 
+  // The sheet's code has to be re-deployed after some app updates. Until it is, say so plainly.
+  var NEED_BACKEND = '2026-12-22b', backendOld = LS.get('backendOld', false);
+  function noteBackend(out) { backendOld = !out.backend || out.backend < NEED_BACKEND; LS.set('backendOld', backendOld); }
   function flush() {
     setPill();
     if (inflight || !cfg.url || !navigator.onLine) return;
@@ -166,7 +169,7 @@
       queue.entries = queue.entries.filter(function (e) { return !ids[e.id]; });
       queue.resolves = queue.resolves.slice(sent.resolves.length);
       queue.voids = queue.voids.slice(sent.voids.length);
-      base = out.state; LS.set('base', base);
+      base = out.state; LS.set('base', base); noteBackend(out);
       lastSync = new Date().toISOString(); LS.set('lastSync', lastSync);
       adoptServerPending(out.state.pending || []);
       (out.state.recent || []).forEach(function (e) {
@@ -220,6 +223,7 @@
     renderThread(); renderState(); renderClients(); setPill();
     var lk = locked();
     $('lockBanner').hidden = !lk;
+    $('oldBanner').hidden = !backendOld;
     $('entry').disabled = lk; $('sendBtn').disabled = lk;
   }
 
@@ -534,7 +538,7 @@
       if (out.error === 'bad-pin') { $('setMsg').textContent = 'Connected, but the PIN didn\'t match.'; return; }
       if (!out.state) { $('setMsg').textContent = 'That URL answered, but not like the Greaseboard script.'; return; }
       cfg = { url: url, pin: pin }; LS.set('cfg', cfg);
-      base = out.state; LS.set('base', base); lastSync = new Date().toISOString(); LS.set('lastSync', lastSync);
+      base = out.state; LS.set('base', base); noteBackend(out); lastSync = new Date().toISOString(); LS.set('lastSync', lastSync);
       adoptServerPending(base.pending || []);
       derive(); save(); render(); $('settings').close(); flush();
     }).catch(function () { $('setMsg').textContent = 'Couldn\'t reach that URL. Check it, and that you have signal.'; });

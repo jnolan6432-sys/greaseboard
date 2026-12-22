@@ -13,10 +13,13 @@ var EV = { id: 0, ts: 1, type: 2, vehicle: 3, client: 4, ctank: 5, product: 6, f
 var NCOL = 19;
 
 // ---------- HTTP ----------
+// The phone checks this to warn when the deployed backend is older than the app.
+var BACKEND_VERSION = '2026-12-22b';
+
 function doGet(e) {
   var p = (e && e.parameter) || {};
   if (!pinOk(p.pin)) return json({ error: 'bad-pin' });
-  return json({ ok: true, state: buildState() });
+  return json({ ok: true, backend: BACKEND_VERSION, state: buildState() });
 }
 
 function doPost(e) {
@@ -28,7 +31,7 @@ function doPost(e) {
   try {
     var results = sync(body);
     SpreadsheetApp.flush();
-    return json({ ok: true, results: results, state: buildState() });
+    return json({ ok: true, backend: BACKEND_VERSION, results: results, state: buildState() });
   } catch (err) {
     return json({ error: String(err && err.stack || err) });
   } finally {
