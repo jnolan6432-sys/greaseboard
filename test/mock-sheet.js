@@ -80,7 +80,7 @@ var sandbox = {
   UrlFetchApp: { fetch: function (url, opt) {
     var body = JSON.parse(opt.payload);
     sandbox.lastClaude = body;
-    return { getContentText: function () { return JSON.stringify({ content: [{ type: 'text', text: '{"lines":["pickup to the shop to drop 2 cases DEF"]}' }] }); } };
+    return { getContentText: function () { return JSON.stringify({ content: [{ type: 'text', text: '{"lines":["pickup drop off 2 cases DEF at the shop"]}' }] }); } };
   } },
   Logger: { log: console.log }
 };

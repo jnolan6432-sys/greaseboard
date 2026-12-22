@@ -294,17 +294,20 @@ var GB = (function () {
       }
     }
 
-    // Work: "<vehicle> to <place> [to <task>]"
-    if ((m = s.match(/^(.+?)\s+to\s+(.+?)(?:\s+to\s+(.+))?$/))) {
+    // Work (Chief's pattern): "<pickup | one-ton | unit #> drop off <what> at <where>" / "... pick up <what> at <where>".
+    // Tank wagons don't log work this way; anything else isn't a work entry.
+    if ((m = s.match(/^(.+?)\s+(drop(?:ped)?\s+off|pick(?:ed)?\s+up)\s+(.+?)\s+(?:at|from|to)\s+(.+)$/))) {
       var wv = vehicle(state, m[1]);
-      if (wv) {
-        var place = m[2], wc = clientByName(state, place);
-        var rawWords = raw.split(/\s+/);
-        var task = m[3] ? raw.slice(raw.toLowerCase().lastIndexOf(' to ' + m[3]) + 4) : '';
-        return { type: 'WORK', vehicleId: wv.id, clientId: wc ? wc.id : null, place: wc ? wc.name : titleCase(place), task: task };
+      if (wv && !/wagon/i.test(wv.type || '')) {
+        var act = /^drop/.test(m[2]) ? 'Drop off' : 'Pick up';
+        var low = raw.toLowerCase().replace(/\s+/g, ' '), rw = raw.replace(/\s+/g, ' ').trim();
+        var iStart = low.indexOf(m[3], low.indexOf(m[2]) + m[2].length);
+        var what = rw.substr(iStart, m[3].length), where = rw.slice(rw.length - m[4].length);
+        var wc = clientByName(state, m[4]);
+        return { type: 'WORK', vehicleId: wv.id, action: act, what: what, clientId: wc ? wc.id : null,
+                 place: wc ? wc.name : titleCase(where), task: act.toLowerCase() + ' ' + what };
       }
     }
-    if ((m = s.match(/^work\s+(.+)$/))) return { type: 'WORK', vehicleId: null, clientId: null, place: '', task: raw.replace(/^\s*work\s+/i, '') };
 
     return null;
   }
@@ -582,9 +585,8 @@ var GB = (function () {
         break;
 
       case 'WORK':
-        var head = [c.vehicleId ? vehicleLabel(state, c.vehicleId) : '', c.place || ''].filter(Boolean).join(' → ');
-        out.line = ['WORK', head, c.task].filter(Boolean).join(' · ');
-        c.note = [c.place ? 'To ' + c.place : '', c.task].filter(Boolean).join(': ');
+        out.line = ['WORK', vehicleLabel(state, c.vehicleId), c.action + ' ' + c.what + ' at ' + c.place].join(' · ');
+        c.note = c.action + ' ' + c.what + ' at ' + c.place;
         if (c.clientId) out.chips = chipsForClient(state, c.clientId);
         if (c.vehicleId) out.chips = out.chips.concat(chipsForVehicle(state, c.vehicleId));
         break;

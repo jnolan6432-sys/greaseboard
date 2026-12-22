@@ -64,9 +64,9 @@ run('Ds 105 unl to sunrise builders $699.19');
 assert.equal(state.wagon.tanks.T2.gal, 95);
 run('Add vehicle pickup');
 run('Add vehicle one ton');
-var w1 = run('Pickup to the dalles to pick up oil order');
+var w1 = run('Pickup pick up oil order at the dalles');
 assert.equal(w1.cmd.vehicleId, 'V03'); assert.equal(w1.cmd.task, 'pick up oil order');
-var w2 = run('One ton to haystack to drop hydraulic oil tote');
+var w2 = run('One ton drop off hydraulic oil tote at haystack');
 assert.equal(w2.cmd.vehicleId, 'V04'); assert.ok(w2.cmd.clientId);
 var a1 = run('Set t1 to 200 or');
 assert.equal(state.wagon.tanks.T1.fuelId, 'F04'); assert.equal(a1.cmd.gap, 50);
@@ -164,6 +164,12 @@ assert.equal(john.lat < 44, true, 'a sale GPS pin does not replace a plus code')
 var jt = state.ctanks.filter(function (t) { return t.clientId === john.id; })[0];
 assert.equal(jt.status, 'Will-call', 'tanks are will-call by default');
 assert.equal(GB.parse('what a nice day', state), null, 'free text does not become a work entry on the phone');
+var wk = run('pickup drop off 2 cases DEF at the shop');
+assert.equal(wk.cmd.type, 'WORK'); assert.equal(wk.line, 'WORK · 214 · Drop off 2 cases DEF at The Shop');
+assert.equal(run('one ton picked up 3 drums from Haystack').cmd.place, 'Haystack');
+assert.equal(GB.parse('188 drop off 2 cases at the shop', state), null, 'tank wagons are not work vehicles');
+assert.equal(GB.parse('pickup to the dalles to pick up oil order', state), null, 'old to/to form retired');
+assert.equal(GB.parse('work hauled trash', state), null);
 
 // Day log: the company's in/out sheet (numbers from the Ontology "day log" example)
 var F = { F05: { code: 'E10' }, F01: { code: 'UNL' }, F03: { code: 'CD' }, F04: { code: 'DD' }, F02: { code: 'K2' } };

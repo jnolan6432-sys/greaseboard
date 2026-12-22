@@ -58,7 +58,7 @@ var sandbox = {
   UrlFetchApp: { fetch: function (url, opt) {
     var body = JSON.parse(opt.payload);
     sandbox.lastClaude = body;
-    var txt = sandbox.claudeReply || '{"lines":["pickup to the shop to drop 2 cases DEF"]}';
+    var txt = sandbox.claudeReply || '{"lines":["pickup drop off 2 cases DEF at the shop"]}';
     return { getContentText: function () { return JSON.stringify({ content: [{ type: 'text', text: txt }] }); } };
   } },
   Logger: { log: console.log }
@@ -118,7 +118,7 @@ assert.equal(out.results[0].status, 'unrecognized', 'no Claude key: not recogniz
 assert.equal(sheets['Events'].getLastRow(), nEv, 'no row written for an unrecognized line');
 props.ANTHROPIC_API_KEY = 'test';
 out = post({ entries: [{ id: 'Eddd', ts: '2026-12-14T17:05:00Z', raw: 'dropped 2 cases of def at the shop in the pickup', cmd: null }] });
-assert.equal(out.results[0].readAs, 'pickup to the shop to drop 2 cases DEF');
+assert.equal(out.results[0].readAs, 'pickup drop off 2 cases DEF at the shop');
 assert.ok(/Known clients: Haystack/.test(sandbox.lastClaude.system));
 console.log('Claude read free text as:', out.results[0].readAs, '->', out.results[0].items[0].line);
 

@@ -75,7 +75,7 @@ After changing `Code.gs` or `Core.gs`: paste both files in again, then **Deploy 
 | Tank details | `haystack or tank capacity: 500` · `haystack or tank status: keep fill` (every tank is will-call unless you say so) |
 | Second tank, same product | `add tank haystack or` |
 | Vehicles | `add vehicle pickup` · `pickup unit #: 214` |
-| Work without a sale | `pickup to the dalles to pick up oil order` |
+| Work (pickup or one-ton, not a tank wagon) | `pickup drop off 2 cases DEF at the shop` · `one ton pick up oil order at the dalles` |
 | Price update | `price hf1 6.019 5.979 5.939` · `unl prices 4.999, 4.959, 4.919` |
 
 Anything else is read by Claude when you have signal, and the confirmation shows how it was read. If it still doesn't match one of these, you get **Line not recognized** and nothing is saved.
