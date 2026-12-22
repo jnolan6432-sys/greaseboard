@@ -59,6 +59,19 @@
   }
 
   // ---------- the terminal ----------
+  // Several lines in one go: if each line reads on its own, each is its own entry. Otherwise the
+  // lines belong together ("new client" on one line, the address on the next) and go as one.
+  function sendLines(text) {
+    var lines = String(text || '').split('\n').map(function (l) { return l.trim(); }).filter(String);
+    if (lines.length <= 1) return send(lines[0] || '');
+    var each = lines.every(function (l) { return !!GB.parse(l, state); });
+    if (!each) return send(lines.join('\n'));
+    for (var i = 0; i < lines.length; i++) {
+      if (locked()) { var i2 = $('entry'); i2.value = lines.slice(i).join('\n'); sizeEntry(); return; }
+      send(lines[i]);
+    }
+  }
+
   function send(text) {
     text = text.trim();
     if (!text || locked()) return;
@@ -85,7 +98,9 @@
     queue.entries.push({ id: id, ts: ts, raw: raw, cmd: cmd });
     delete localAsk[id];
     derive();
-    var b = bubble(id), data = { kind: 'sys', id: id, ts: ts, line: r.line, warnings: r.warnings, chips: r.chips, ask: null, status: 'queued' };
+    var chips = (r.chips || []).slice();
+    if (r.openClient && cmd.clientName) chips.unshift({ label: 'Open ' + cmd.clientName, open: cmd.clientName });
+    var b = bubble(id), data = { kind: 'sys', id: id, ts: ts, line: r.line, warnings: r.warnings, chips: chips, ask: null, status: 'queued' };
     if (b) Object.assign(b, data); else thread.push(data);
     if (cmd.type === 'SALE') stopDone(cmd.clientId, cmd.clientName, ts);
   }
@@ -169,6 +184,11 @@
     if (!b) return;
     if (res.status === 'error') { b.status = 'error'; b.warnings = (b.warnings || []).concat(['The sheet couldn\'t save this: ' + res.message]); return; }
     if (res.status === 'void') return;
+    if (res.status === 'unrecognized') {
+      b.status = 'unrecognized'; b.line = ''; b.chips = []; b.ask = null;
+      b.warnings = ['⚠ Line not recognized. Nothing was saved. Tap Fix to reword it.'];
+      return;
+    }
     if (res.items && (b.status === 'reading' || b.status === 'waiting' || b.status === 'answering')) {
       var first = res.items[0] || {};
       if (b.status !== 'answering') {
@@ -176,6 +196,10 @@
         b.warnings = [].concat.apply([], res.items.map(function (it) { return it.warnings || []; }));
         b.chips = [].concat.apply([], res.items.map(function (it) { return it.chips || []; }));
         b.readAs = res.readAs || null;
+        (res.unrecognized || []).forEach(function (l) { b.warnings.push('⚠ Not recognized, not saved: "' + l + '"'); });
+        res.items.forEach(function (it) {
+          if (it.openClient && it.clientName) b.chips.unshift({ label: 'Open ' + it.clientName, open: it.clientName });
+        });
       }
       b.ask = first.ask || null;
     }
@@ -233,7 +257,9 @@
         h += '</div></div>';
       }
       if (b.chips && b.chips.length && !b.void) {
-        h += '<div class="chips">' + b.chips.map(function (c) { return '<button type="button" class="chip" data-fill="' + esc(c.fill) + '">+ ' + esc(c.label) + '</button>'; }).join('') + '</div>';
+        h += '<div class="chips">' + b.chips.map(function (c) {
+          return c.open ? '<button type="button" class="chip go" data-openname="' + esc(c.open) + '">' + esc(c.label) + ' ›</button>'
+            : '<button type="button" class="chip" data-fill="' + esc(c.fill) + '">+ ' + esc(c.label) + '</button>'; }).join('') + '</div>';
       }
       if (!b.void && !b.ask && !b.note && b.status !== 'reading') {
         var st = b.status === 'synced' ? '<span class="status ok">✓ in sheet</span>' :
@@ -289,7 +315,58 @@
     var mt = (state.milesToday || {})[w.vehicleId];
     h.push('<div class="today">' + (state.clockedIn ? 'Clocked in' : 'Clocked out') + ' · ' + (mt ? mt.count : 0) + ' mileage reading' + ((mt ? mt.count : 0) === 1 ? '' : 's') +
       ' · Synced ' + (lastSync ? hhmm(lastSync) : 'never') + '</div>');
+    h.push('<button type="button" class="daylogbtn" data-daylog="1">View day log</button>');
     $('stateBody').innerHTML = h.join('');
+    if (!$('dayLog').hidden) renderDayLog();
+  }
+
+  // ---------- day log ----------
+  // The company's sheet: fuel before loading, each load, total to account for, what's left, billed,
+  // total accounted for, and over / short (0 = every gallon accounted for). Figured by the sheet
+  // from the log; entries still waiting to sync aren't in it yet.
+  var dayLogDay = null;
+  function dayLabel(k) { var p = k.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); }
+  function openDayLog(day) {
+    var logs = (base && base.dayLogs) || [];
+    dayLogDay = day || (logs.length ? logs[logs.length - 1].day : null);
+    $('dayLog').hidden = false;
+    renderDayLog();
+  }
+  function closeDayLog() { $('dayLog').hidden = true; }
+  function renderDayLog() {
+    var logs = (base && base.dayLogs) || [], i = -1;
+    logs.forEach(function (d, k) { if (d.day === dayLogDay) i = k; });
+    var d = logs[i], nav = '';
+    if (i > 0) nav += '<button type="button" class="chip" data-daylog="' + esc(logs[i - 1].day) + '">‹ ' + esc(dayLabel(logs[i - 1].day)) + '</button>';
+    if (i >= 0 && i < logs.length - 1) nav += '<button type="button" class="chip" data-daylog="' + esc(logs[i + 1].day) + '">' + esc(dayLabel(logs[i + 1].day)) + ' ›</button>';
+    var h = '<div class="dlhead"><h2>Day Log' + (d ? ' · ' + esc(dayLabel(d.day)) : '') + '</h2><button type="button" id="dayLogClose" class="x" aria-label="Close">✕</button></div>';
+    if (nav) h += '<div class="daynav">' + nav + '</div>';
+    if (!d) { $('dayLogBody').innerHTML = h + '<div class="empty">Connect to your sheet to see the day log.</div>'; return; }
+    var F = d.fuels;
+    function cell(v, blankZero) { if (v == null || (blankZero && !v)) return ''; return String(Math.round(v * 10) / 10); }
+    function row(label, o, cls, blankZero) {
+      return '<tr class="' + (cls || '') + '"><th>' + label + '</th>' + F.map(function (f) { return '<td>' + cell((o || {})[f], blankZero) + '</td>'; }).join('') + '</tr>';
+    }
+    var t = '<table class="dl"><thead><tr><th></th>' + F.map(function (f) { return '<th>' + esc(f) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    t += row('before loading', d.before, '', true);
+    var nl = Math.max(3, d.loads.length), names = ['1st', '2nd', '3rd'];
+    for (var k = 0; k < nl; k++) t += row((names[k] || (k + 1) + 'th') + ' load', d.loads[k], '', true);
+    t += row('total to account for', d.toAccount, 'calc');
+    t += row('retained after all', d.retained, '', true);
+    t += row('total billed', d.billed, '', true);
+    t += row('total accounted for', d.accounted, 'calc');
+    t += '<tr class="os"><th>over / short</th>' + F.map(function (f) {
+      var v = (d.overShort || {})[f] || 0;
+      return '<td class="' + (Math.abs(v) >= 0.05 ? 'off' : 'ok') + '">' + (v > 0 ? '+' : '') + cell(v) + '</td>'; }).join('') + '</tr>';
+    t += '</tbody></table>';
+    t += '<table class="dl miles"><tbody><tr><th>mileage end</th><td>' + (d.milesEnd != null ? esc(d.milesEnd) : '') + '</td></tr>' +
+      '<tr><th>mileage start</th><td>' + (d.milesStart != null ? esc(d.milesStart) : '') + '</td></tr></tbody></table>';
+    var off = F.filter(function (f) { return Math.abs((d.overShort || {})[f] || 0) >= 0.05; });
+    t += '<p class="dlnote">' + (off.length ? 'Not accounted for: ' + off.map(function (f) { return f + ' ' + (d.overShort[f] > 0 ? '+' : '') + cell(d.overShort[f]) + ' gal'; }).join(', ') +
+      '. This comes from a "set tN to" reading that didn\'t match the log, or a hose cycle between tanks of different fuels.' : 'Every gallon is accounted for.') +
+      (queue.entries.length ? ' ' + queue.entries.length + (queue.entries.length === 1 ? ' entry hasn\'t' : ' entries haven\'t') + ' synced yet and isn\'t counted.' : '') +
+      ' As of ' + (lastSync ? hhmm(lastSync) : 'never') + '.</p>';
+    $('dayLogBody').innerHTML = h + t;
   }
 
   // ---------- itinerary + clients ----------
@@ -399,14 +476,15 @@
 
   function clientCard(c) {
     var h = '<button type="button" class="back" data-back="1">‹ Itinerary</button><h2 class="cname">' + esc(c.name) + '</h2>';
-    var dest = c.lat != null ? c.lat + ',' + c.lng : c.address;
+    var dest = GB.navTarget(c);
     var maps = dest ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest) : '#';
     var tel = c.phone ? 'tel:' + c.phone.replace(/[^\d+]/g, '') : '#';
     h += '<div class="btns"><a href="' + esc(tel) + '" class="' + (c.phone ? '' : 'dis') + '">Call</a><a href="' + esc(maps) + '" target="_blank" rel="noopener" class="' + (dest ? '' : 'dis') + '">Navigate</a>' +
       '<button type="button" data-pin="' + esc(c.id) + '">📍 Pin here</button></div>';
     h += '<div class="card"><div class="kv"><span>Address</span><span>' + esc(c.address || '—') + '</span></div>' +
       '<div class="kv"><span>Phone</span><span>' + esc(c.phone || '—') + '</span></div>' +
-      '<div class="kv"><span>Map pin</span><span>' + (c.lat == null ? 'None yet' : c.pinSrc === 'gps' ? 'From a delivery' : 'From the address') + '</span></div>' +
+      '<div class="kv"><span>Plus code</span><span>' + (c.plusCode ? esc(c.plusCode) : '<button type="button" class="chip" data-fill="' + esc(c.name + ' plus code: ') + '">+ Add</button>') + '</span></div>' +
+      '<div class="kv"><span>Navigate to</span><span>' + (c.plusCode ? 'Plus code' : c.lat == null ? (c.address ? 'Address' : '—') : c.pinSrc === 'gps' ? 'Pin from a delivery' : 'Address') + '</span></div>' +
       (c.notes ? '<div class="kv"><span>Notes</span><span>' + esc(c.notes) + '</span></div>' : '') +
       (c.lastDelivery ? '<div class="kv"><span>Last delivery</span><span>' + esc(dayOf(c.lastDelivery)) + '</span></div>' : '') + '</div>';
     var tanks = (state.ctanks || []).filter(function (t) { return t.clientId === c.id; });
@@ -415,8 +493,8 @@
     tanks.forEach(function (t) {
       var p = GB.productById(state, t.productId) || { code: t.productId };
       h += '<div class="kv"><span><b style="color:var(--text)">' + esc(p.code) + '</b>' + (t.notes ? ' · ' + esc(t.notes) : '') +
-        (t.capacity ? ' · ' + esc(t.capacity) + ' gal' : '') + (t.lastGal ? ' · last ' + Math.round(t.lastGal) + ' gal' : '') + '</span><span class="badge ' + (t.status === 'Keep-fill' ? 'kf' : t.status === 'Will-call' ? 'wc' : '') + '">' +
-        esc(t.status || 'Not set') + '</span></div>';
+        (t.capacity ? ' · ' + esc(t.capacity) + ' gal' : '') + (t.lastGal ? ' · last ' + Math.round(t.lastGal) + ' gal' : '') + '</span><span class="badge ' + (t.status === 'Keep-fill' ? 'kf' : 'wc') + '">' +
+        esc(t.status === 'Keep-fill' ? 'Keep-fill' : 'Will-call') + '</span></div>';
     });
     h += '</div>';
     var chips = GB.chipsForClient(state, c.id);
@@ -514,6 +592,12 @@
     else if (t.dataset.unstop) { itin.stops = itin.stops.filter(function (x) { return x.id !== t.dataset.unstop; }); save(); renderClients(); }
     else if (t.dataset.needs) { openStop = openStop === t.dataset.needs ? null : t.dataset.needs; renderClients(); }
     else if (t.dataset.pin) pinHere(t.dataset.pin);
+    else if (t.dataset.openname) {
+      var oc = GB.clientByName(state, t.dataset.openname);
+      if (oc) { openClient = oc.id; renderClients(); show('clients'); $('clients').scrollTop = 0; }
+    }
+    else if (t.dataset.daylog) openDayLog(t.dataset.daylog === '1' ? null : t.dataset.daylog);
+    else if (t.id === 'dayLogClose') closeDayLog();
     else if (t.id === 'listToggle') { listOpen = !listOpen; renderClients(); }
     else if (t.id === 'reorder') { autoOrder(); save(); renderClients(); }
   });
@@ -564,12 +648,13 @@
   $('main').addEventListener('touchend', swipeEnd, { passive: true });
   $('main').addEventListener('touchcancel', swipeEnd, { passive: true });
 
-  // The entry box is a one-line textarea, not a form field, so Android doesn't offer its autofill bar.
-  function submitEntry() { var i = $('entry'); var v = i.value.replace(/\n/g, ' '); i.value = ''; sizeEntry(); send(v); }
-  function sizeEntry() { var i = $('entry'); i.style.height = 'auto'; i.style.height = Math.min(Math.max(i.scrollHeight, 48), 100) + 'px'; }
+  // The entry box is a textarea, not a form field, so Android doesn't offer its autofill bar.
+  // The keyboard's return key starts a new line; only the orange Send button sends.
+  function submitEntry() { var i = $('entry'), v = i.value; i.value = ''; sizeEntry(); sendLines(v); }
+  function sizeEntry() { var i = $('entry'); i.style.height = 'auto'; i.style.height = Math.min(Math.max(i.scrollHeight, 48), 150) + 'px'; }
   $('sendBtn').addEventListener('click', submitEntry);
-  $('entry').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitEntry(); } });
-  $('entry').addEventListener('input', function () { if (/\n/.test($('entry').value)) submitEntry(); else sizeEntry(); });
+  $('sendBtn').addEventListener('mousedown', function (e) { e.preventDefault(); });   // keep the keyboard up
+  $('entry').addEventListener('input', sizeEntry);
   $('entry').addEventListener('focus', refreshHere);
   $('clientSearch').addEventListener('input', function () {
     if (/\n/.test($('clientSearch').value)) { $('clientSearch').value = $('clientSearch').value.replace(/\n/g, ''); searchEnter(); }
@@ -607,5 +692,5 @@
   if (!cfg.url) openSettings('Paste the web app URL from Apps Script and your PIN.');
   else flush();
 
-  window.GBApp = { state: function () { return state; }, send: send, itin: function () { return itin; }, show: show };
+  window.GBApp = { state: function () { return state; }, send: send, sendLines: sendLines, dayLog: openDayLog, itin: function () { return itin; }, show: show };
 })();

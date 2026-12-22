@@ -58,7 +58,8 @@ var sandbox = {
   UrlFetchApp: { fetch: function (url, opt) {
     var body = JSON.parse(opt.payload);
     sandbox.lastClaude = body;
-    return { getContentText: function () { return JSON.stringify({ content: [{ type: 'text', text: '{"lines":["pickup to the shop to drop 2 cases DEF"]}' }] }); } };
+    var txt = sandbox.claudeReply || '{"lines":["pickup to the shop to drop 2 cases DEF"]}';
+    return { getContentText: function () { return JSON.stringify({ content: [{ type: 'text', text: txt }] }); } };
   } },
   Logger: { log: console.log }
 };
@@ -111,8 +112,10 @@ assert.equal(sheets['Events'].data[2][15], 'OK');
 assert.equal(out.state.pending.length, 0);
 
 // 4. Free text goes to Claude, which rewrites it into shorthand
+var nEv = sheets['Events'].getLastRow();
 out = post({ entries: [{ id: 'Eccc', ts: '2026-12-14T17:00:00Z', raw: 'dropped 2 cases of def at the shop in the pickup', cmd: null }] });
-assert.equal(out.results[0].status, 'ok');
+assert.equal(out.results[0].status, 'unrecognized', 'no Claude key: not recognized, nothing saved');
+assert.equal(sheets['Events'].getLastRow(), nEv, 'no row written for an unrecognized line');
 props.ANTHROPIC_API_KEY = 'test';
 out = post({ entries: [{ id: 'Eddd', ts: '2026-12-14T17:05:00Z', raw: 'dropped 2 cases of def at the shop in the pickup', cmd: null }] });
 assert.equal(out.results[0].readAs, 'pickup to the shop to drop 2 cases DEF');
@@ -156,9 +159,32 @@ assert.equal(out.state.clients[0].pinSrc, 'gps');
 post({ voids: ['Ekkk'] });
 assert.equal(evs.filter(function (x) { return x[0] === 'Ekkk-f'; })[0][15], 'VOID', 'cycle refill row voided with its entry');
 
+// 5c. Claude can't place it: nothing saved, and no free-text work fallback
+sandbox.claudeReply = '{"lines":[]}';
+nEv = sheets['Events'].getLastRow();
+out = post({ entries: [{ id: 'Eooo', ts: '2026-12-14T17:45:00Z', raw: 'what a day', cmd: null }] });
+assert.equal(out.results[0].status, 'unrecognized');
+sandbox.claudeReply = '{"lines":["work what a day"]}';
+out = post({ entries: [{ id: 'Eppp', ts: '2026-12-14T17:46:00Z', raw: 'what a day', cmd: null }] });
+assert.equal(out.results[0].status, 'unrecognized', 'Claude may not invent a free-text work entry');
+assert.equal(sheets['Events'].getLastRow(), nEv);
+sandbox.claudeReply = null;
+// new client with details and a plus code
+out = post({ entries: [{ id: 'Eqqq', ts: '2026-12-14T17:50:00Z', raw: 'new client John Smith 38225 merrill rd, brothers oregon. phone 541-306-9359. plus code 84MXVJ89+J2. charge to big foot rentals', cmd: null }] });
+var jsm = out.state.clients.filter(function (c) { return c.name === 'John Smith'; })[0];
+assert.ok(jsm, 'new client visible in state');
+assert.equal(jsm.address, '38225 merrill rd, brothers oregon'); assert.equal(jsm.phone, '541-306-9359');
+assert.equal(jsm.plusCode, '84MXVJ89+J2'); assert.equal(jsm.pinSrc, 'plus'); assert.ok(/Billing: big foot rentals/.test(jsm.notes));
+assert.ok(out.results[0].items[0].openClient);
+out = post({ entries: [{ id: 'Errr', ts: '2026-12-14T17:51:00Z', raw: 'haystack plus code VJ89+J2', cmd: null }] });
+assert.equal(out.state.clients.filter(function (c) { return c.name === 'Haystack'; })[0].plusCode, 'VJ89+J2');
+assert.ok(out.state.dayLogs && out.state.dayLogs.length, 'day log sent to the phone');
+var tankRows = sheets['Client tanks'].data.slice(1);
+assert.ok(tankRows.slice(-1)[0][3] === 'Will-call', 'new tanks start as will-call');
+
 // 6. Void
-out = post({ voids: ['Eccc'] });
-assert.equal(sheets['Events'].data[3][15], 'VOID');
+out = post({ voids: ['Eddd'] });
+assert.equal(sheets['Events'].data.filter(function (x) { return x[0] === 'Eddd'; })[0][15], 'VOID');
 
 // 7. Wrong PIN
 assert.equal(JSON.parse(sandbox.doGet({ parameter: { pin: '0000' } }).text).error, 'bad-pin');

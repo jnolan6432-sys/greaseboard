@@ -11,9 +11,52 @@ var GB = (function () {
     'address': 'address', 'addr': 'address',
     'phone': 'phone', 'phone number': 'phone', 'number': 'phone',
     'billing': 'billing', 'billing account': 'billing',
-    'gate': 'gate', 'gate code': 'gate', 'code': 'gate'
+    'gate': 'gate', 'gate code': 'gate', 'code': 'gate',
+    'plus code': 'plusCode', 'pluscode': 'plusCode', 'plus': 'plusCode'
   };
-  var FIELD_LABEL = { address: 'address', phone: 'phone', billing: 'billing account', gate: 'gate code' };
+  var FIELD_LABEL = { address: 'address', phone: 'phone', billing: 'billing account', gate: 'gate code', plusCode: 'plus code' };
+
+  // Plus codes (Google's "84MXVJ89+J2"). A full code decodes to a spot without any service;
+  // a short one ("VJ89+J2 Brothers") still works for Navigate.
+  var OLC = '23456789CFGHJMPQRVWX';
+  var PLUS_RE = /\b([23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{0,3})\b/i;
+  function plusDecode(code) {
+    var c = String(code || '').toUpperCase().replace(/\s.*$/, '');
+    if (!/^[23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2,3}$/.test(c)) return null;
+    var d = c.replace('+', ''), lat = -90, lng = -180, res = 20;
+    for (var i = 0; i < 10 && i < d.length; i += 2) {
+      lat += OLC.indexOf(d[i]) * res; lng += OLC.indexOf(d[i + 1]) * res;
+      if (i < 8) res /= 20;
+    }
+    // d is 10 chars here (11th, if any, only refines further); centre of the last cell
+    return { lat: Math.round((lat + res / 2) * 1e6) / 1e6, lng: Math.round((lng + res / 2) * 1e6) / 1e6 };
+  }
+
+  // "John Smith 38225 merrill rd, brothers oregon. phone 541-306-9359. charge to big foot rentals"
+  // -> name, address, phone, plus code, and anything else as notes. New lines also split the parts.
+  function splitNewClient(text) {
+    var out = { name: '', address: '', phone: '', plusCode: '', notes: [] }, m;
+    var t = String(text || '');
+    if ((m = t.match(PLUS_RE))) { out.plusCode = m[1].toUpperCase(); t = t.replace(m[0], ' ').replace(/\bplus\s*code\s*:?\s*(?=[\s.;\n]|$)/i, ' '); }
+    var PH = /(?:\b(?:phone|ph|cell|tel)\b\.?\s*(?:#|number)?\s*:?\s*)?(\+?1?[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})(?!\d)/i;
+    if ((m = t.match(PH))) { out.phone = m[1].trim(); t = t.replace(m[0], ' '); }
+    var parts = t.split(/\n|;|\.(?=\s|$)/).map(function (x) { return x.replace(/\s+/g, ' ').replace(/^[\s,:-]+|[\s,:-]+$/g, ''); }).filter(String);
+    parts.forEach(function (seg, i) {
+      var mm;
+      if (i === 0) {
+        mm = seg.match(/^(.*?)(?:\s*,\s*|\s+)(?:address\s*:?\s*)?(\d+\s+\S.*)$/i);
+        if (mm && mm[1]) { out.name = mm[1]; out.address = mm[2]; } else out.name = seg;
+        return;
+      }
+      if ((mm = seg.match(/^(?:address|addr)\s*:?\s*(.+)$/i))) out.address = mm[1];
+      else if (!out.address && /^\d+\s+\S/.test(seg)) out.address = seg;
+      else if ((mm = seg.match(/^gate(?:\s*code)?\s*:?\s*(.+)$/i))) out.notes.push('Gate code: ' + mm[1]);
+      else if ((mm = seg.match(/^(?:charge|bill)(?:\s+it)?\s+to\s+(.+)$/i)) || (mm = seg.match(/^billing(?:\s+account)?\s*:?\s*(.+)$/i))) out.notes.push('Billing: ' + mm[1]);
+      else out.notes.push(seg.charAt(0).toUpperCase() + seg.slice(1));
+    });
+    out.name = titleCase(out.name.replace(/[,:]+$/, '').trim());
+    return out;
+  }
 
   function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
   function num(s) { return parseFloat(String(s).replace(/[$,]/g, '')); }
@@ -140,8 +183,12 @@ var GB = (function () {
       var hp = product(state, m[2]);
       return hp ? { type: 'ADJUST_HOSE', hose: HOSES[m[1]], productId: hp.id } : null;
     }
-    if ((m = s.match(/^(?:new|add)\s+client\s*:?\s+(.+)$/)))
-      return { type: 'CLIENT_ADD', clientName: titleCase(raw.replace(/^\s*(?:new|add)\s+client\s*:?\s+/i, '').trim()) };
+    if ((m = s.match(/^(?:new|add)\s+client\s*:?\s+(.+)$/))) {
+      var nc = splitNewClient(raw.replace(/^\s*(?:new|add)\s+client\s*:?\s+/i, ''));
+      if (!nc.name) return null;
+      return { type: 'CLIENT_ADD', clientName: nc.name, address: nc.address || null, phone: nc.phone || null,
+               plusCode: nc.plusCode || null, notes: nc.notes };
+    }
     if ((m = s.match(/^cycle\s+(ds|cs|dh|ch)(?:\s+hose)?\s+(.+)$/))) {
       var cr = m[2], dest = null, src = null, cg = null, mm;
       if ((mm = cr.match(/\b(?:into|to|in)\s+t([123])\b/))) dest = 'T' + mm[1];
@@ -172,6 +219,11 @@ var GB = (function () {
     if ((m = s.match(/^(.+?)\s+pin(?:\s+here)?$/))) {
       var pc = clientByName(state, m[1]);
       if (pc) return { type: 'CLIENT_PIN', clientId: pc.id };
+    }
+    // "<client> plus code: 84MXVJ89+J2" or "<client> pin 84MXVJ89+J2"
+    if ((m = s.match(/^(.+?)\s+(?:plus\s*code|pluscode|plus|pin)\s*:?\s*([23456789cfghjmpqrvwx]{2,8}\+[23456789cfghjmpqrvwx]{0,3}(?:\s+.*)?)$/))) {
+      var pcc = clientByName(state, m[1]);
+      if (pcc) return { type: 'CLIENT_FIELD', clientId: pcc.id, field: 'plusCode', value: m[2].replace(/^\S+/, function (x) { return x.toUpperCase(); }) };
     }
     if ((m = s.match(/^note\s+(.+)$/))) {
       var nw = raw.replace(/^\s*note\s+/i, '').split(/\s+/);
@@ -267,7 +319,6 @@ var GB = (function () {
     });
     clientTanks(state, clientId).forEach(function (t) {
       var p = productById(state, t.productId), code = p ? p.code : t.productId;
-      if (!t.status) chips.push({ label: c.name + ' ' + code + ' tank status', fill: c.name + ' ' + code + ' tank status: ' });
       if (!t.capacity) chips.push({ label: c.name + ' ' + code + ' tank capacity', fill: c.name + ' ' + code + ' tank capacity: ' });
     });
     return chips;
@@ -400,7 +451,6 @@ var GB = (function () {
         if (c.clientId) out.chips = chipsForClient(state, c.clientId);
         else out.chips = [
           { label: cname + ' address', fill: cname + ' address: ' }, { label: cname + ' phone', fill: cname + ' phone: ' },
-          { label: cname + ' ' + p.code + ' tank status', fill: cname + ' ' + p.code + ' tank status: ' },
           { label: cname + ' ' + p.code + ' tank capacity', fill: cname + ' ' + p.code + ' tank capacity: ' }];
         break;
       }
@@ -436,8 +486,12 @@ var GB = (function () {
         var ex0 = clientByName(state, c.clientName);
         if (ex0) { c.clientId = ex0.id; out.line = ex0.name + ' · already on file'; out.chips = chipsForClient(state, ex0.id); break; }
         out.isNewClient = true;
-        out.line = 'NEW CLIENT · ' + c.clientName;
-        out.chips = [{ label: c.clientName + ' address', fill: c.clientName + ' address: ' }, { label: c.clientName + ' phone', fill: c.clientName + ' phone: ' }];
+        out.line = ['NEW CLIENT · ' + c.clientName, c.address, c.phone, c.plusCode ? 'plus code ' + c.plusCode : '']
+          .concat(c.notes || []).filter(Boolean).join(' · ');
+        out.chips = [];
+        if (!c.address) out.chips.push({ label: c.clientName + ' address', fill: c.clientName + ' address: ' });
+        if (!c.phone) out.chips.push({ label: c.clientName + ' phone', fill: c.clientName + ' phone: ' });
+        out.openClient = true;
         break;
       }
 
@@ -478,6 +532,11 @@ var GB = (function () {
       case 'CLIENT_FIELD': {
         var fc = clientById(state, c.clientId);
         out.line = fc.name + ' · ' + FIELD_LABEL[c.field] + ' = ' + c.value;
+        if (c.field === 'plusCode') {
+          var pd = plusDecode(c.value);
+          if (pd) { c.lat = pd.lat; c.lng = pd.lng; }
+          out.warnings.push('Navigate now goes to the plus code. The address stays for receipts.');
+        }
         out.chips = chipsForClient(state, c.clientId).filter(function (ch) { return ch.label !== fc.name + ' ' + FIELD_LABEL[c.field]; });
         break;
       }
@@ -558,7 +617,7 @@ var GB = (function () {
         var scl = clientById(state, cmd.clientId);
         if (scl) {
           scl.lastDelivery = ts || new Date().toISOString();
-          if (cmd.lat != null && scl.pinSrc !== 'gps') { scl.lat = cmd.lat; scl.lng = cmd.lng; scl.pinSrc = 'gps'; }
+          if (cmd.lat != null && scl.pinSrc !== 'gps' && scl.pinSrc !== 'plus') { scl.lat = cmd.lat; scl.lng = cmd.lng; scl.pinSrc = 'gps'; }
         }
         break;
       }
@@ -570,7 +629,17 @@ var GB = (function () {
         if (cmd.fuelId) w.hoses[cmd.hose] = cmd.fuelId;
         break;
       }
-      case 'CLIENT_ADD': if (!cmd.clientId) ensureClient(state, cmd); break;
+      case 'CLIENT_ADD': {
+        if (!cmd.clientId) ensureClient(state, cmd);
+        var na = clientById(state, cmd.clientId);
+        if (na) {
+          if (cmd.address && !na.address) na.address = cmd.address;
+          if (cmd.phone && !na.phone) na.phone = cmd.phone;
+          if (cmd.plusCode) setPlus(na, cmd.plusCode);
+          if (cmd.notes && cmd.notes.length && !na.notes) na.notes = cmd.notes.join('. ');
+        }
+        break;
+      }
       case 'CLIENT_PIN': {
         var pc = clientById(state, cmd.clientId);
         if (pc && cmd.lat != null) { pc.lat = cmd.lat; pc.lng = cmd.lng; pc.pinSrc = 'gps'; }
@@ -584,7 +653,11 @@ var GB = (function () {
       case 'NOTE':
         if (cmd.clientId && cmd.productId) ensureClientTank(state, cmd);
         break;
-      case 'CLIENT_FIELD': { var c = clientById(state, cmd.clientId); if (c) c[cmd.field] = cmd.value; break; }
+      case 'CLIENT_FIELD': {
+        var c = clientById(state, cmd.clientId);
+        if (c) { if (cmd.field === 'plusCode') setPlus(c, cmd.value); else c[cmd.field] = cmd.value; }
+        break;
+      }
       case 'TANK_STATUS':
       case 'TANK_CAPACITY': {
         ensureClientTank(state, cmd);
@@ -594,7 +667,7 @@ var GB = (function () {
       }
       case 'TANK_ADD':
         ensureClient(state, cmd);
-        state.ctanks.push({ id: cmd.clientTankId || tmpId('CT'), clientId: cmd.clientId, productId: cmd.productId, status: '', capacity: '', notes: '' });
+        state.ctanks.push({ id: cmd.clientTankId || tmpId('CT'), clientId: cmd.clientId, productId: cmd.productId, status: 'Will-call', capacity: '', notes: '' });
         break;
       case 'VEHICLE_ADD':
         if (cmd.existing) { vehicleSet(state, cmd.vehicleId, 'unit', cmd.unit || ''); }
@@ -603,6 +676,86 @@ var GB = (function () {
       case 'VEHICLE_UNIT': vehicleSet(state, cmd.vehicleId, 'unit', cmd.unit); break;
     }
     return state;
+  }
+  // Where Navigate goes: the plus code if there is one, else the map pin, else the address.
+  function navTarget(c) {
+    if (!c) return '';
+    if (c.plusCode) {
+      var pc = String(c.plusCode).trim();
+      if (!/\s/.test(pc) && !plusDecode(pc) && cityOf(c.address)) pc += ' ' + cityOf(c.address);
+      return pc;
+    }
+    if (c.lat != null && c.lng != null && c.lat !== '' ) return c.lat + ',' + c.lng;
+    return c.address || '';
+  }
+
+  // ---------- day log (the company's fuel in / out sheet) ----------
+  // events: OK rows, oldest first: { ts (ms), type, vehicle, tank, fuelId, gal, odo, milesKind }.
+  // For each day: fuel on board before the day, each load (loads more than 45 min apart are separate
+  // trips), billed, and what's left at the end. Over / short = (left + billed) - (before + loads):
+  // 0 means every gallon is accounted for. It only moves off 0 when a "set tN to" reading corrects
+  // the log, or a hose cycle moves fuel between tanks of different fuels.
+  function dayLog(events, opts) {
+    opts = opts || {};
+    var fuels = opts.fuels || {}, vid = opts.vehicleId, gapMs = (opts.loadGapMin || 45) * 60000;
+    var tanks = {}, days = [], byKey = {}, lastLoad = {};
+    function code(fid) { return fuels[fid] ? fuels[fid].code : null; }
+    function snap() {
+      var o = {};
+      Object.keys(tanks).forEach(function (k) { var t = tanks[k], cd = code(t.fuelId); if (cd) o[cd] = r1((o[cd] || 0) + t.gal); });
+      return o;
+    }
+    function r1(x) { return Math.round(x * 100) / 100; }
+    function add(o, k, v) { if (k) o[k] = r1((o[k] || 0) + v); }
+    var TANK = { LOAD: 1, SALE: 1, ADJUST_TANK: 1, HOSE_RETURN: 1, HOSE_FILL: 1 };
+    (events || []).forEach(function (e) {
+      if (vid && e.vehicle && e.vehicle !== vid) return;
+      var key = opts.dayOf ? opts.dayOf(e.ts) : new Date(e.ts).toISOString().slice(0, 10);
+      var d = byKey[key];
+      if (!d) { d = byKey[key] = { day: key, before: snap(), loads: [], billed: {}, retained: null, milesStart: null, milesEnd: null, active: false }; days.push(d); }
+      var t = e.tank ? (tanks[e.tank] = tanks[e.tank] || { gal: 0, fuelId: null }) : null;
+      var g = Number(e.gal) || 0;
+      if (e.type === 'LOAD' && t) {
+        t.gal += g; t.fuelId = e.fuelId || t.fuelId;
+        var prev = lastLoad[key];
+        if (!d.loads.length || (prev != null && e.ts - prev > gapMs)) d.loads.push({});
+        add(d.loads[d.loads.length - 1], code(e.fuelId), g);
+        lastLoad[key] = e.ts;
+      } else if (e.type === 'SALE') {
+        if (t) t.gal -= g;
+        add(d.billed, code(e.fuelId), g);
+      } else if (e.type === 'ADJUST_TANK' && t) { t.gal = g; if (e.fuelId) t.fuelId = e.fuelId; }
+      else if (e.type === 'HOSE_RETURN' && t) t.gal += g;
+      else if (e.type === 'HOSE_FILL' && t) t.gal -= g;
+      else if (e.type === 'MILES' && e.odo != null && e.odo !== '') {
+        var o = Number(e.odo);
+        if (e.milesKind === 'END') d.milesEnd = o;
+        else if (e.milesKind === 'START') { if (d.milesStart == null) d.milesStart = o; }
+        else if (d.milesStart == null) d.milesStart = o; else d.milesEnd = o;
+      }
+      if (TANK[e.type] || e.type === 'MILES') d.active = true;
+      d.retained = snap();
+    });
+    var order = opts.order || ['E10', 'UNL', 'CD', 'DD', 'K2'];
+    var allCodes = order.slice();
+    Object.keys(fuels).forEach(function (f) { var cd = fuels[f].code; if (cd && allCodes.indexOf(cd) < 0) allCodes.push(cd); });
+    return days.filter(function (d) { return d.active || d.day === opts.todayKey; }).map(function (d) {
+      var toAcc = {}, acc = {}, os = {};
+      allCodes.forEach(function (cd) {
+        var a = (d.before[cd] || 0); d.loads.forEach(function (l) { a += l[cd] || 0; });
+        toAcc[cd] = r1(a);
+        acc[cd] = r1((d.retained[cd] || 0) + (d.billed[cd] || 0));
+        os[cd] = Math.round((acc[cd] - toAcc[cd]) * 10) / 10;
+      });
+      return { day: d.day, fuels: allCodes, before: d.before, loads: d.loads, toAccount: toAcc, retained: d.retained,
+               billed: d.billed, accounted: acc, overShort: os, milesStart: d.milesStart, milesEnd: d.milesEnd };
+    });
+  }
+
+  function setPlus(c, code) {
+    c.plusCode = code;
+    var d = plusDecode(code);
+    if (d) { c.lat = d.lat; c.lng = d.lng; c.pinSrc = 'plus'; }
   }
   function vehicleSet(state, id, k, v) { (state.vehicles || []).forEach(function (x) { if (x.id === id && v) x[k] = v; }); }
   function tmpId(prefix) { return prefix + '-new-' + Math.random().toString(36).slice(2, 7); }
@@ -620,7 +773,7 @@ var GB = (function () {
     if (!cmd.clientTankId) {
       var ts = clientTanks(state, cmd.clientId, cmd.productId);
       if (ts.length) cmd.clientTankId = ts[0].id;
-      else { cmd.clientTankId = tmpId('CT'); state.ctanks.push({ id: cmd.clientTankId, clientId: cmd.clientId, productId: cmd.productId, status: '', capacity: '', notes: '' }); }
+      else { cmd.clientTankId = tmpId('CT'); state.ctanks.push({ id: cmd.clientTankId, clientId: cmd.clientId, productId: cmd.productId, status: 'Will-call', capacity: '', notes: '' }); }
     }
   }
 
@@ -628,7 +781,8 @@ var GB = (function () {
     parse: parse, resolve: resolve, apply: apply, chipsForClient: chipsForClient,
     product: product, productById: productById, clientByName: clientByName, clientById: clientById,
     fuelCode: fuelCode, money: money, gal: gal, norm: norm, tierPrice: tierPrice,
-    companyRound: companyRound, saleTotal: saleTotal, hoseVol: hoseVol, cityOf: cityOf
+    companyRound: companyRound, saleTotal: saleTotal, hoseVol: hoseVol, cityOf: cityOf,
+    plusDecode: plusDecode, splitNewClient: splitNewClient, navTarget: navTarget, dayLog: dayLog
   };
 })();
 if (typeof module !== 'undefined') module.exports = GB;

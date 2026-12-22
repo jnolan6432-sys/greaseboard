@@ -53,7 +53,8 @@ var s1 = run('Cs 100 hf2 to haystack $678.90');
 assert.equal(s1.cmd.tank, 'T3', 'HF2 comes from DD, only T3 holds DD');
 assert.ok(s1.isNewClient);
 assert.ok(s1.warnings.some(function (w) { return /Price sheet says \$605.90/.test(w); }));
-assert.equal(s1.chips.length, 4, 'address, phone, tank status, tank capacity chips for a new client');
+assert.equal(s1.chips.length, 3, 'address, phone, tank capacity chips for a new client (no tank status: will-call by default)');
+assert.ok(!s1.chips.some(function (c) { return /status/.test(c.label); }));
 run('Cs 267 or to haystack $1232.12');
 assert.equal(state.wagon.tanks.T3.gal, 133);
 assert.equal(state.clients.length, 1, 'second Haystack sale matched the same client');
@@ -141,6 +142,63 @@ assert.ok(GB.clientByName(state, 'palmer - shop'));
 assert.equal(run('new client palmer - shop').line, 'Palmer - Shop · already on file');
 run('cs holds 12'); assert.equal(GB.hoseVol(state, 'CS'), 12);
 assert.equal(GB.cityOf('2969 sw ford ln, culver'), 'Culver'); assert.equal(GB.cityOf('12 Main St, Redmond, OR 97756'), 'Redmond');
+
+// round 3: new client with details, plus codes, will-call default, day log
+var jn = run('new client John Smith 38225 merrill rd, brothers oregon. phone 541-306-9359. charge to big foot rentals');
+assert.equal(jn.cmd.clientName, 'John Smith'); assert.equal(jn.cmd.address, '38225 merrill rd, brothers oregon');
+assert.equal(jn.cmd.phone, '541-306-9359'); assert.deepEqual(jn.cmd.notes, ['Billing: big foot rentals']);
+assert.equal(jn.chips.length, 0); assert.ok(jn.openClient);
+var john = GB.clientByName(state, 'john smith'); assert.equal(john.address, '38225 merrill rd, brothers oregon');
+var ml = run('new client Rocky Road\n1300 eureka st\ngate 4411');
+assert.equal(ml.cmd.clientName, 'Rocky Road'); assert.equal(ml.cmd.address, '1300 eureka st'); assert.deepEqual(ml.cmd.notes, ['Gate code: 4411']);
+var pc = run('john smith plus code: 84mxvj89+j2');
+assert.equal(pc.cmd.type, 'CLIENT_FIELD'); assert.equal(pc.cmd.field, 'plusCode'); assert.equal(pc.cmd.value, '84MXVJ89+J2');
+assert.equal(john.plusCode, '84MXVJ89+J2'); assert.equal(john.pinSrc, 'plus'); assert.ok(Math.abs(john.lat - 43.8666) < 0.001);
+assert.equal(GB.navTarget(john), '84MXVJ89+J2', 'navigate goes to the plus code, address stays');
+assert.equal(john.address, '38225 merrill rd, brothers oregon');
+assert.equal(run('john smith pin 84MXVJ89+J2').cmd.field, 'plusCode');
+assert.equal(GB.navTarget({ plusCode: 'VJ89+J2', address: '1 Main St, Brothers' }), 'VJ89+J2 Brothers');
+assert.equal(GB.navTarget({ address: '1 Main St', lat: 44, lng: -121 }), '44,-121');
+run('ds 5 unl to john smith $25'); 
+assert.equal(john.lat < 44, true, 'a sale GPS pin does not replace a plus code');
+var jt = state.ctanks.filter(function (t) { return t.clientId === john.id; })[0];
+assert.equal(jt.status, 'Will-call', 'tanks are will-call by default');
+assert.equal(GB.parse('what a nice day', state), null, 'free text does not become a work entry on the phone');
+
+// Day log: the company's in/out sheet (numbers from the Ontology "day log" example)
+var F = { F05: { code: 'E10' }, F01: { code: 'UNL' }, F03: { code: 'CD' }, F04: { code: 'DD' }, F02: { code: 'K2' } };
+var H = 3600e3, D0 = Date.UTC(2026, 11, 20, 18), D1 = Date.UTC(2026, 11, 21, 16);
+var dl = GB.dayLog([
+  { ts: D0, type: 'ADJUST_TANK', vehicle: 'V01', tank: 'T1', fuelId: 'F02', gal: 100 },
+  { ts: D0 + 1, type: 'ADJUST_TANK', vehicle: 'V01', tank: 'T2', fuelId: 'F01', gal: 100 },
+  { ts: D0 + 2, type: 'ADJUST_TANK', vehicle: 'V01', tank: 'T3', fuelId: 'F04', gal: 100 },
+  { ts: D1, type: 'MILES', vehicle: 'V01', odo: 100000, milesKind: 'START' },
+  { ts: D1 + 60000, type: 'LOAD', vehicle: 'V01', tank: 'T2', fuelId: 'F01', gal: 100 },
+  { ts: D1 + 120000, type: 'LOAD', vehicle: 'V01', tank: 'T3', fuelId: 'F04', gal: 150 },
+  { ts: D1 + H, type: 'SALE', vehicle: 'V01', tank: 'T2', fuelId: 'F01', gal: 113 },
+  { ts: D1 + 2 * H, type: 'SALE', vehicle: 'V01', tank: 'T3', fuelId: 'F04', gal: 172 },
+  { ts: D1 + 3 * H, type: 'MILES', vehicle: 'V01', odo: 100190, milesKind: 'END' }
+], { fuels: F, vehicleId: 'V01', dayOf: function (ms) { return new Date(ms).toISOString().slice(0, 10); } });
+var d21 = dl[dl.length - 1];
+assert.equal(d21.day, '2026-12-21');
+assert.deepEqual(d21.fuels, ['E10', 'UNL', 'CD', 'DD', 'K2']);
+assert.deepEqual([d21.before.UNL, d21.before.DD, d21.before.K2], [100, 100, 100]);
+assert.deepEqual(d21.loads, [{ UNL: 100, DD: 150 }], 'two loads two minutes apart are one trip');
+assert.deepEqual([d21.toAccount.UNL, d21.toAccount.DD, d21.toAccount.K2], [200, 250, 100]);
+assert.deepEqual([d21.retained.UNL, d21.retained.DD, d21.retained.K2], [87, 78, 100]);
+assert.deepEqual([d21.accounted.UNL, d21.accounted.DD, d21.accounted.K2], [200, 250, 100]);
+assert.deepEqual([d21.overShort.UNL, d21.overShort.DD, d21.overShort.K2, d21.overShort.E10], [0, 0, 0, 0]);
+assert.deepEqual([d21.milesStart, d21.milesEnd], [100000, 100190]);
+// a gauge reading that doesn't match the log shows as short
+var dl2 = GB.dayLog([
+  { ts: D0, type: 'ADJUST_TANK', vehicle: 'V01', tank: 'T2', fuelId: 'F01', gal: 100 },
+  { ts: D1, type: 'LOAD', vehicle: 'V01', tank: 'T2', fuelId: 'F01', gal: 100 },
+  { ts: D1 + 5 * H, type: 'LOAD', vehicle: 'V01', tank: 'T2', fuelId: 'F01', gal: 50 },
+  { ts: D1 + 6 * H, type: 'ADJUST_TANK', vehicle: 'V01', tank: 'T2', fuelId: 'F01', gal: 245 }
+], { fuels: F, vehicleId: 'V01', dayOf: function (ms) { return new Date(ms).toISOString().slice(0, 10); } });
+var e21 = dl2[dl2.length - 1];
+assert.equal(e21.loads.length, 2, 'loads hours apart are separate trips');
+assert.equal(e21.overShort.UNL, -5);
 
 console.log('\nThings the phone hands to Claude:');
 ['dropped 2 cases def at the shop', 'Hank called, wants a fill on the red tank next week'].forEach(function (t) {

@@ -66,22 +66,27 @@ function sync(body) {
 
 function processEntry(ctx, en) {
   var ts = en.ts ? new Date(en.ts) : new Date();
-  var cmds = [], readAs = null;
+  var cmds = [], readAs = null, out0 = null;
   if (en.cmd) {
     cmds = [en.cmd];
   } else {
     var c0 = GB.parse(en.raw, ctx.state);
     if (c0) cmds = [c0];
     else {
-      var lines = askClaude(en.raw, ctx.state);
-      readAs = lines.join(' / ');
+      // Claude rewrites what the phone couldn't read. Anything that still doesn't read as a real
+      // entry is not saved: the phone shows "Line not recognized".
+      var lines = askClaude(en.raw, ctx.state), missed = [];
       lines.forEach(function (l) {
         var c = GB.parse(l, ctx.state);
-        cmds.push(c || { type: 'WORK', vehicleId: null, clientId: null, place: '', task: en.raw });
+        if (c && trustedFromClaude(c)) cmds.push(c); else missed.push(l);
       });
+      readAs = cmds.length ? lines.filter(function (l) { return missed.indexOf(l) < 0; }).join(' / ') : null;
+      if (!cmds.length) return { id: en.id, status: 'unrecognized', readAs: null, items: [] };
+      out0 = { missed: missed };
     }
   }
   var out = { id: en.id, status: 'ok', readAs: readAs, items: [] };
+  if (out0 && out0.missed.length) out.unrecognized = out0.missed;
   cmds.forEach(function (cmd, i) {
     var rowId = i === 0 ? en.id : en.id + '-' + (i + 1);
     remapIds(ctx, cmd);
@@ -93,9 +98,17 @@ function processEntry(ctx, en) {
     if (r.ask) savePendingCmd(rowId, c, en.raw);
     else { hoseRows(ctx, rowId, ts, c, en.raw); GB.apply(c, ctx.state, ts); }
     if (r.ask) out.status = 'pending';
-    out.items.push({ rowId: rowId, line: r.line, warnings: r.warnings, chips: r.chips, ask: r.ask });
+    out.items.push({ rowId: rowId, line: r.line, warnings: r.warnings, chips: r.chips, ask: r.ask,
+                     openClient: !!r.openClient, clientName: c.clientName || null });
   });
   return out;
+}
+
+// Claude may only fill in real entries. Free-text work and notes about nobody don't count.
+function trustedFromClaude(c) {
+  if (c.type === 'WORK' && !c.vehicleId) return false;
+  if (c.type === 'NOTE' && !c.clientId) return false;
+  return true;
 }
 
 // A hose cycle is two rows: the main row puts the hose's old fuel into the destination tank
@@ -152,8 +165,16 @@ function sideEffects(ctx, c, ts) {
 
   switch (c.type) {
     case 'CLIENT_FIELD':
-      setCell(ctx, 'Clients', c.clientId, { address: 3, phone: 4, billing: 5, gate: 6 }[c.field], c.value, true);
+      setCell(ctx, 'Clients', c.clientId, { address: 3, phone: 4, billing: 5, gate: 6, plusCode: 19 }[c.field], c.value, true);
       if (c.field === 'address') geocodeClient(ctx, c.clientId, c.value);
+      if (c.field === 'plusCode') plusPin(ctx, c.clientId, c.value);
+      break;
+    case 'CLIENT_ADD':
+      if (c.address) setCell(ctx, 'Clients', c.clientId, 3, c.address, true);
+      if (c.phone) setCell(ctx, 'Clients', c.clientId, 4, c.phone, true);
+      (c.notes || []).forEach(function (n) { appendCell(ctx, 'Clients', c.clientId, 7, n); });
+      if (c.plusCode) { setCell(ctx, 'Clients', c.clientId, 19, c.plusCode, true); plusPin(ctx, c.clientId, c.plusCode); }
+      else if (c.address) geocodeClient(ctx, c.clientId, c.address);
       break;
     case 'SALE':
       if (c.lat != null) pinClient(ctx, c.clientId, c.lat, c.lng, false);
@@ -192,15 +213,24 @@ function pinClient(ctx, clientId, lat, lng, force) {
   var sh = ctx.ss.getSheetByName('Clients'), r = findRow(sh, clientId);
   if (!r) return;
   var src = String(sh.getRange(r, 18).getValue() || '');
-  if (src === 'gps' && !force) return;
+  if ((src === 'gps' || src === 'plus') && !force) return;
   sh.getRange(r, 16, 1, 3).setValues([[lat, lng, 'gps']]);
   var cl = GB.clientById(ctx.state, clientId); if (cl) { cl.lat = lat; cl.lng = lng; cl.pinSrc = 'gps'; }
 }
 function geocodeClient(ctx, clientId, address) {
   var sh = ctx.ss.getSheetByName('Clients'), r = findRow(sh, clientId);
-  if (!r || String(sh.getRange(r, 18).getValue() || '') === 'gps') return;
+  if (!r || /^(gps|plus)$/.test(String(sh.getRange(r, 18).getValue() || ''))) return;
   var ll = geocode(address);
   if (ll) sh.getRange(r, 16, 1, 3).setValues([[ll.lat, ll.lng, 'address']]);
+}
+// A plus code sets the map pin: full codes decode right here, short ones go through the geocoder.
+function plusPin(ctx, clientId, code) {
+  var sh = ctx.ss.getSheetByName('Clients'), r = findRow(sh, clientId);
+  if (!r) return;
+  var ll = GB.plusDecode(code) || geocode(GB.navTarget({ plusCode: code, address: String(sh.getRange(r, 3).getValue() || '') }));
+  if (!ll) return;
+  sh.getRange(r, 16, 1, 3).setValues([[ll.lat, ll.lng, 'plus']]);
+  var cl = GB.clientById(ctx.state, clientId); if (cl) { cl.lat = ll.lat; cl.lng = ll.lng; cl.pinSrc = 'plus'; cl.plusCode = code; }
 }
 function geocode(address) {
   try {
@@ -239,7 +269,7 @@ function createClient(ctx, name) {
     '=COUNTIFS(Events!$E:$E,' + A + ',Events!$C:$C,"SALE",Events!$P:$P,"OK")',
     '=SUMIFS(Events!$I:$I,Events!$E:$E,' + A + ',Events!$C:$C,"SALE",Events!$P:$P,"OK")',
     '=SUMIFS(Events!$K:$K,Events!$E:$E,' + A + ',Events!$C:$C,"SALE",Events!$P:$P,"OK")',
-    '=TEXTJOIN(", ",TRUE,IF(C' + r + '="","Address",""),IF(D' + r + '="","Phone",""),IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$D:$D,"")>0,"Tank status",""),IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$E:$E,"")>0,"Tank capacity",""))'
+    '=TEXTJOIN(", ",TRUE,IF(C' + r + '="","Address",""),IF(D' + r + '="","Phone",""),IF(COUNTIFS(' + ct + '!$B:$B,' + A + ',' + ct + '!$E:$E,"")>0,"Tank capacity",""))'
   ]]);
   ctx.state.clients.push({ id: id, name: name, row: r });
   return id;
@@ -247,12 +277,12 @@ function createClient(ctx, name) {
 
 function createTank(ctx, clientId, productId) {
   var sh = ctx.ss.getSheetByName('Client tanks'), r = sh.getLastRow() + 1, id = nextId(sh, 'CT', 3);
-  sh.getRange(r, 1, 1, 10).setValues([[id, clientId, productId, '', '', '',
+  sh.getRange(r, 1, 1, 10).setValues([[id, clientId, productId, 'Will-call', '', '',
     '=IFERROR(INDEX(Clients!$B:$B,MATCH(B' + r + ',Clients!$A:$A,0)),"")',
     '=IFERROR(INDEX(Products!$B:$B,MATCH(C' + r + ',Products!$A:$A,0)),"")',
     '=IF(MAXIFS(Events!$B:$B,Events!$F:$F,A' + r + ',Events!$C:$C,"SALE")=0,"",MAXIFS(Events!$B:$B,Events!$F:$F,A' + r + ',Events!$C:$C,"SALE"))',
-    '=TEXTJOIN(", ",TRUE,IF(D' + r + '="","Status",""),IF(E' + r + '="","Capacity",""))']]);
-  ctx.state.ctanks.push({ id: id, clientId: clientId, productId: productId, status: '', capacity: '', notes: '', row: r });
+    '=IF(E' + r + '="","Capacity","")']]);
+  ctx.state.ctanks.push({ id: id, clientId: clientId, productId: productId, status: 'Will-call', capacity: '', notes: '', row: r });
   return id;
 }
 
@@ -415,14 +445,15 @@ function buildState() {
     else { wagon.hoses[r[2]] = r[6] || null; wagon.hoseVol = wagon.hoseVol || {}; wagon.hoseVol[r[2]] = Number(r[7]) || 10; }
   }
 
-  var clients = rows('Clients', 18).filter(function (r) { return r[0] && r[7] !== false; }).map(function (r) {
+  var clients = rows('Clients', 19).filter(function (r) { return r[0] && r[7] !== false; }).map(function (r) {
     return { id: r[0], name: String(r[1]), address: String(r[2] || ''), phone: String(r[3] || ''), billing: String(r[4] || ''),
              gate: String(r[5] || ''), notes: String(r[6] || ''), status: String(r[8] || ''),
              lastDelivery: r[10] instanceof Date ? r[10].toISOString() : '', deliveries: Number(r[11]) || 0,
-             lat: r[15] === '' ? null : Number(r[15]), lng: r[16] === '' ? null : Number(r[16]), pinSrc: String(r[17] || '') };
+             lat: r[15] === '' ? null : Number(r[15]), lng: r[16] === '' ? null : Number(r[16]), pinSrc: String(r[17] || ''),
+             plusCode: String(r[18] || '') };
   });
   var ctanks = rows('Client tanks', 9).filter(function (r) { return r[0]; }).map(function (r) {
-    return { id: r[0], clientId: r[1], productId: r[2], status: String(r[3] || ''), capacity: r[4] === '' ? '' : Number(r[4]),
+    return { id: r[0], clientId: r[1], productId: r[2], status: String(r[3] || 'Will-call'), capacity: r[4] === '' ? '' : Number(r[4]),
              notes: String(r[5] || ''), lastFill: r[8] instanceof Date ? r[8].toISOString() : '' };
   });
 
@@ -454,17 +485,39 @@ function buildState() {
       state.pending.push({ id: r[EV.id], raw: r[EV.raw], ts: r[EV.ts] instanceof Date ? r[EV.ts].toISOString() : '', ask: pendingAsk(state, r) });
     }
   });
+  state.dayLogs = dayLogs(evs, fuels, wagon.vehicleId, tz, todayKey);
   state.recent = evs.slice(-40).filter(function (r) { return r[EV.id]; }).map(function (r) {
     return { id: r[EV.id], ts: r[EV.ts] instanceof Date ? r[EV.ts].toISOString() : '', type: r[EV.type], raw: r[EV.raw], state: r[EV.state], clientId: r[EV.client] };
   });
   return state;
 }
 
+// The company's day log, for the last two weeks with activity (newest last).
+function dayLogs(evs, fuels, vehicleId, tz, todayKey) {
+  var since = Date.now() - 15 * 864e5;
+  var list = evs.filter(function (r) { return r[EV.state] === 'OK' && r[EV.ts] instanceof Date; })
+    .map(function (r) {
+      return { ts: r[EV.ts].getTime(), type: r[EV.type], vehicle: r[EV.vehicle], tank: r[EV.tank], fuelId: r[EV.fuel],
+               gal: r[EV.gal], odo: r[EV.odo], milesKind: r[EV.miles] };
+    }).sort(function (a, b) { return a.ts - b.ts; });
+  var out = GB.dayLog(list, { fuels: fuels, vehicleId: vehicleId, todayKey: todayKey,
+    dayOf: function (ms) { return Utilities.formatDate(new Date(ms), tz, 'yyyy-M-d'); } });
+  if (!out.length || out[out.length - 1].day !== todayKey) {
+    // nothing logged yet today: start from where the last day ended
+    var last = out[out.length - 1], cur = last ? last.retained : {};
+    var codes = last ? last.fuels : ['E10', 'UNL', 'CD', 'DD', 'K2'], z = {};
+    codes.forEach(function (c) { z[c] = cur[c] || 0; });
+    out.push({ day: todayKey, fuels: codes, before: z, loads: [], toAccount: z, retained: z, billed: {}, accounted: z,
+               overShort: {}, milesStart: null, milesEnd: null });
+  }
+  return out.filter(function (d) { var p = d.day.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]).getTime() >= since; });
+}
+
 // ---------- Claude, for entries the phone couldn't read ----------
 function askClaude(raw, state) {
   var props = PropertiesService.getScriptProperties();
   var key = props.getProperty('ANTHROPIC_API_KEY');
-  if (!key) return ['work ' + raw];
+  if (!key) return [];
   var model = props.getProperty('CLAUDE_MODEL') || 'claude-haiku-5-5';
   var products = state.products.map(function (p) { return p.code + ' (' + [p.name].concat(p.aliases).join(', ') + ')'; }).join('; ');
   var clients = state.clients.map(function (c) { return c.name; }).join('; ');
@@ -477,16 +530,16 @@ function askClaude(raw, state) {
     '  <unit #> mileage [start|end] <odometer>   (odometer may have a decimal, e.g. 263673.5)',
     '  <ds|cs> <gallons> <product code> to <client name> $<amount> [@<custom $/gal>] [t1|t2|t3]   (a delivery; hose ds=drive side, cs=curb side; @ only when dispatch quoted a different price; leave out what he did not say)',
     '  cycle <ds|cs> into t<1-3> with t<1-3> [gallons]   (pumping the hose contents back into the first tank, refilling the hose from the second)',
-    '  new client <name>',
+    '  new client <name> [<address>] [phone <number>] [plus code <code>] [gate <code>] [charge to <account>]',
     '  <gallons> <product code> to t<1-3>   (loading the wagon)',
     '  set t<1-3> to <gallons> <product code>   |   set <ds|cs> to <product code>',
     '  note <client name> [<product code> tank] <text>',
-    '  <client name> address: <text> | <client name> phone: <text>   (gate codes and anything else about a client go in a note)',
+    '  <client name> address: <text> | <client name> phone: <text> | <client name> plus code: <code>   (gate codes and anything else about a client go in a note)',
     '  <ds|cs> holds <gallons>   (how much the hose line holds)',
-    '  <client name> <product code> tank status: keep fill|will call   |   <client name> <product code> tank capacity: <gallons>',
+    '  <client name> <product code> tank status: keep fill|will call   (tanks are will call unless he says keep fill)   |   <client name> <product code> tank capacity: <gallons>',
     '  add tank <client name> <product code>   |   add vehicle <type> [unit #]   |   <vehicle type> unit #: <number>',
     '  <vehicle type or unit #> to <place> to <task>   |   price <product code> <t1> <t2> <t3>',
-    '  work <free text>   (use this when nothing else fits)',
+    'If a part of the entry doesn\'t fit one of these forms, leave it out. If nothing fits, reply {"lines": []}. Never use any other form.',
     'Product codes: ' + products,
     'Known clients: ' + (clients || 'none yet') + '. Use the known spelling when he clearly means one of them.',
     'Vehicles: ' + vehicles
@@ -500,9 +553,9 @@ function askClaude(raw, state) {
     var data = JSON.parse(res.getContentText());
     var text = (data.content || []).map(function (b) { return b.text || ''; }).join('').replace(/^```(json)?|```$/g, '').trim();
     var lines = JSON.parse(text).lines;
-    return lines && lines.length ? lines : ['work ' + raw];
+    return lines && lines.length ? lines : [];
   } catch (err) {
-    return ['work ' + raw];
+    return [];
   }
 }
 

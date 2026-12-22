@@ -42,9 +42,9 @@ Delete the rows marked `Example` in the sheet's Events, Clients and Client tanks
 
 Left to right: **Fuel · Terminal · Itinerary**. Swipe to move between them; the page follows your finger.
 
-- **Terminal:** one day at a time. The chip at the top opens the previous day. It only jumps to the newest entry after you send or answer something.
-- **Fuel:** the wagon's three tanks (cab to rear) with the DS hose on the left and CS on the right, every price tier, and today's clock and mileage. No scrolling.
-- **Itinerary:** the itinerary on top, then the search box and the client list. Tap a client to add a stop, › to open their card. A stop drops off when you log a sale to that client; stops without a sale carry over. Stops are ordered as a counterclockwise loop from the shop (east of US-97 going north, west of it coming back), and you can drag ≡ to change the order.
+- **Terminal:** one day at a time. The keyboard's return key starts a new line; only the orange Send button sends. Lines that each read on their own go in as separate entries; lines that belong together (a new client on one line, the address on the next) go in as one. The chip at the top opens the previous day. It only jumps to the newest entry after you send or answer something.
+- **Fuel:** the wagon's three tanks (cab to rear) with the DS hose on the left and CS on the right, every price tier, and today's clock and mileage. **View day log** at the bottom opens the company's day log full screen (✕ top right to close): fuel before loading, each load, total to account for, retained, billed, total accounted for, and over / short per fuel, plus mileage start and end. Over / short is 0 when every gallon is accounted for; it only moves when a `set tN to …` reading doesn't match the log, or a hose cycle moves fuel between tanks of different fuels. Loads more than 45 minutes apart count as separate loads.
+- **Itinerary:** the itinerary on top, then the search box and the client list. Tap a client to add a stop, › to open their card. Navigate goes to the client's plus code if there is one, otherwise their map pin, otherwise the address (the address stays on file for receipts). A stop drops off when you log a sale to that client; stops without a sale carry over. Stops are ordered as a counterclockwise loop from the shop (east of US-97 going north, west of it coming back), and you can drag ≡ to change the order.
 
 A delivery through a hose that held another fuel never asks anything: the tank drops by the gallons sold, the hose takes the new fuel, and the confirmation notes that about 10 gal of the old fuel went into the client's tank. If you pumped it back instead, log that first with `cycle`.
 
@@ -64,20 +64,21 @@ After changing `Code.gs` or `Core.gs`: paste both files in again, then **Deploy 
 | Delivery | `cs 100 hf2 to haystack $678.90` (add `t3` to pick the tank yourself) |
 | Delivery at a dispatch price | `cs 100 hf2 to haystack @5.10` (marked Custom price) |
 | Cycle a hose (push what's in it back into its tank) | `cycle cs into t1 with t3` · `cycle cs t3 to t1` · `cycle cs to t1 from t3` (adds the hose's gallons to T1, draws them from T3; add a number for the meter reading) |
-| New client | `new client Palmer - Shop` |
+| New client | `new client Palmer - Shop` · `new client John Smith 38225 Merrill Rd, Brothers. phone 541-555-0100. charge to Big Foot Rentals` (address, phone, plus code, gate and billing are picked out; the rest goes in notes). Tap **Open … ›** to see the card. |
+| Plus code | `haystack plus code: 84MXVJ89+J2` (or `haystack pin 84MXVJ89+J2`) |
 | How much a hose holds | `ds holds 11` |
 | Pin a client to where you're standing | `haystack pin here` (or 📍 on the client card) |
 | Set a tank by hand (break in the chain) | `set t1 to 200 or` |
 | Set a hose by hand | `set ds to k` |
 | Note | `note haystack or tank is red` |
 | Client details | `haystack address: 4410 Fivemile Rd, Terrebonne` · `haystack phone: …` (gate codes go in a note) |
-| Tank details | `haystack or tank status: keep fill` · `haystack or tank capacity: 500` |
+| Tank details | `haystack or tank capacity: 500` · `haystack or tank status: keep fill` (every tank is will-call unless you say so) |
 | Second tank, same product | `add tank haystack or` |
 | Vehicles | `add vehicle pickup` · `pickup unit #: 214` |
 | Work without a sale | `pickup to the dalles to pick up oil order` |
 | Price update | `price hf1 6.019 5.979 5.939` · `unl prices 4.999, 4.959, 4.919` |
 
-Anything else is read by Claude when you have signal, and the confirmation shows how it was read.
+Anything else is read by Claude when you have signal, and the confirmation shows how it was read. If it still doesn't match one of these, you get **Line not recognized** and nothing is saved.
 
 ## Development
 
