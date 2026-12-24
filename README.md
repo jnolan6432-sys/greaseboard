@@ -100,7 +100,7 @@ node test/mockserver.js      # app + fake backend at http://localhost:8765 (URL 
 
 ## Calculator
 
-**Calc** (left of the command line) opens an Android-style calculator with a button per product. A product needs a number: `UNL 200` is 200 gal at the tier price for 200 gal; `500 ÷ OR` is how many gallons $500 buys, at the tier those gallons fall in. `=` adds the answer after the line; **enter** puts `SALE … gal $…` on the command line. The line stays until AC.
+**Calc** (left of the command line) opens an Android-style calculator with a button per product. A product needs a number: `UNL 200` is 200 gal at the tier price for 200 gal; `500 ÷ OR` is how many gallons $500 buys, at the tier those gallons fall in (when two tiers fit, the lower price wins). `@ 5.10` uses a dispatch price. `=` adds the answer after the line; **enter** puts `SALE … gal $…` on the command line. The line stays until AC.
 
 ## BOL
 

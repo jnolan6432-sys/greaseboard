@@ -15,7 +15,7 @@ var GBCalc = (function () {
 
   // $X ÷ product: the tier whose price gives gallons inside that same tier. Near a tier line two can fit
   // (e.g. $470 of OR is 99.39 gal at the <100 price or 100.23 gal at the 100-400 price).
-  // opts.divTie: 'fewer' (default, the higher price) or 'more' (the lower price).
+  // opts.divTie: 'more' (the lower price, Chief's rule 2026-12-24; app default) or 'fewer' (the higher price).
   function divide(state, amount, productId, opts, ppg) {
     if (ppg != null) return { gallons: amount / ppg, ppg: ppg, tier: null, both: false };
     var pr = (state.prices || {})[productId], tl = tiers(state), fits = [];
@@ -26,7 +26,7 @@ var GBCalc = (function () {
       if (Math.abs(g) >= tl[i] && (hi == null || Math.abs(g) < hi)) fits.push({ gallons: g, ppg: pr[i], tier: i });
     }
     if (!fits.length) return null;
-    var pick = fits.length > 1 && opts && opts.divTie === 'more' ? fits[fits.length - 1] : fits[0];
+    var pick = fits.length > 1 && !(opts && opts.divTie === 'fewer') ? fits[fits.length - 1] : fits[0];
     pick.both = fits.length > 1;
     return pick;
   }
@@ -102,7 +102,7 @@ var GBCalc = (function () {
             var d = divide(state, acc, v.id, opts, v.ppg);
             if (!d) return err('No price for ' + code(state, v.id));
             sale = { productId: v.id, amount: acc, gallons: d.gallons, ppg: d.ppg, byAmount: true, custom: v.ppg != null };
-            if (d.both) info.tieNote = 'Near a price tier line: used the ' + (opts && opts.divTie === 'more' ? 'lower' : 'higher') + ' price.';
+            if (d.both) info.tieNote = 'Near a price tier line: used the ' + (opts && opts.divTie === 'fewer' ? 'higher' : 'lower') + ' price.';
             acc = d.gallons;
           }
         } else {

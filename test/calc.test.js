@@ -33,8 +33,8 @@ assert.equal(ev('UNL 200 + UNL 99').text, '1426.90');
 assert.equal(C.command(ev('UNL 200 + UNL 99'), state), '1426.90', 'two sales added: just the number');
 // division at a tier line: $470 of OR fits <100 (99.39) and 100-400 (100.23)
 var tie = ev('470 ÷ OR');
-assert.equal(tie.text, '99.39'); assert.ok(tie.tieNote);
-assert.equal(ev('470 ÷ OR', { divTie: 'more' }).text, '100.23');
+assert.equal(tie.text, '100.23'); assert.ok(tie.tieNote);   // lower price wins (Chief, 2026-12-24)
+assert.equal(ev('470 ÷ OR', { divTie: 'fewer' }).text, '99.39');
 // big orders land in the top tier both ways
 assert.equal(ev('UNL 500').text, '2359.50');
 assert.equal(ev('2359.50 ÷ UNL').text, '500.00');

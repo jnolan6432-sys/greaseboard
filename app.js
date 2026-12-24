@@ -370,13 +370,13 @@
     var last = calcToks[calcToks.length - 1], done = calcRes && !calcRes.error;
     if (k === 'AC') { calcToks = []; calcRes = null; }
     else if (k === 'enter') {
-      if (!calcRes) calcRes = GBCalc.evaluate(calcToks, state, { divTie: 'fewer' });
+      if (!calcRes) calcRes = GBCalc.evaluate(calcToks, state, { divTie: 'more' });
       if (calcRes.error) { renderCalc(); return; }
       var line = GBCalc.command(calcRes, state);
       closeCalc(); fill(line + (/^SALE /.test(line) ? ' to ' : ''));
       return;
     }
-    else if (k === '=') { if (calcToks.length) calcRes = GBCalc.evaluate(calcToks, state, { divTie: 'fewer' }); }
+    else if (k === '=') { if (calcToks.length) calcRes = GBCalc.evaluate(calcToks, state, { divTie: 'more' }); }
     else if (k === '⌫') {
       if (calcRes) calcRes = null;
       else if (last && last.t === 'num' && last.s.length > 1) last.s = last.s.slice(0, -1);
