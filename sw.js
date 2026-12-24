@@ -1,8 +1,8 @@
 // Keeps the app itself on the phone so it opens with no signal.
 // With signal, the phone always asks GitHub for the newest files first, so an update shows the next
 // time the app opens. With no signal (or a slow one), it falls back to the saved copy.
-var CACHE = 'greaseboard-v7';
-var FILES = ['./', 'index.html', 'app.css', 'app.js', 'core.js', 'route.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+var CACHE = 'greaseboard-v8';
+var FILES = ['./', 'index.html', 'app.css', 'app.js', 'core.js', 'route.js', 'calc.js', 'bol.js', 'fonts/ebgaramond-regular.ttf', 'fonts/ebgaramond-bold.ttf', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {

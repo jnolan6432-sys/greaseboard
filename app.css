@@ -176,3 +176,40 @@ table.dl.miles { width: auto; min-width: 60%; }
 .chip.go { border-style: solid; color: var(--accent); border-color: var(--accent); }
 
 .oldbanner { background: #3a1f1f; color: #ffb3b3; border-bottom: 1px solid var(--bad); padding: 8px 12px; font-size: 13px; }
+
+.fuelbtns { display: flex; gap: 10px; }
+.fuelbtns .daylogbtn { flex: 1; }
+.delclient { display: block; width: 100%; margin-top: 18px; padding: 10px; border-radius: 12px; border: 1px solid #5a2a2a; background: transparent; color: var(--bad); }
+.delclient.armed { background: var(--bad); color: #111; font-weight: 700; }
+.bolprev { font-family: "EB Garamond", Georgia, serif; font-size: 14px; }
+.bolprev .bco { font-weight: 700; font-variant: small-caps; font-size: 20px; margin-bottom: 8px; }
+.bolprev .brow { display: flex; justify-content: space-between; margin-bottom: 12px; color: var(--dim); }
+.bolprev .br { text-align: right; }
+.bolprev .bt { display: flex; gap: 14px; padding: 6px 0; } .bolprev .bt b { width: 60px; }
+.bolprev .bsp { margin-top: 12px; text-align: center; font-weight: 700; font-size: 12px; }
+@font-face { font-family: "EB Garamond"; src: url(fonts/ebgaramond-regular.ttf); }
+@font-face { font-family: "EB Garamond"; font-weight: 700; src: url(fonts/ebgaramond-bold.ttf); }
+
+/* Calc button + calculator (Android-calculator style) */
+#calcBtn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 0 10px; font-weight: 600; font-size: 14px; }
+.overlay.calc { display: flex; flex-direction: column; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+.overlay.calc[hidden] { display: none; }
+.calchead { display: flex; justify-content: flex-end; }
+.calcdisp { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-end; padding: 8px 6px 14px; min-height: 90px; }
+.calcdisp .expr { font-size: 34px; line-height: 1.2; text-align: right; white-space: nowrap; overflow-x: auto; max-width: 100%; font-family: system-ui, sans-serif; }
+.calcdisp .expr b { color: var(--accent); font-weight: 600; }
+.calcdisp .cmsg { min-height: 20px; color: var(--dim); font-size: 14px; } .calcdisp .cmsg.err { color: var(--bad); }
+.keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.keys .k { border: 0; border-radius: 999px; height: min(64px, 8.6vh); font-size: 26px; background: #2b313a; color: var(--text); }
+.keys .k.op { background: #34465c; color: #b9d7ff; font-size: 30px; }
+.keys .k.ac { background: #5b3a33; color: #ffb4a6; font-size: 22px; }
+.keys .k.enter { background: transparent; border: 2px solid var(--accent); color: var(--accent); font-size: 20px; font-weight: 700; }
+.keys .k.eq { background: var(--accent); color: #111; font-size: 30px; }
+.keys .k.bs { background: #2b313a; font-size: 24px; }
+.keys .k.fuel { font-size: 18px; font-weight: 700; }
+.keys .k.fuel.gasoline { background: #4a3021; color: var(--gas); }
+.keys .k.fuel.distillate { background: #1f3a47; color: var(--dist); }
+.keys .k:active { filter: brightness(1.35); }
+.keys .k.exit { background: #2b313a; color: var(--dim); font-size: 24px; }
+.keys .k.exit { font-size: 18px; }
+.keys .k.at { font-size: 26px; }

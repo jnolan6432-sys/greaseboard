@@ -43,7 +43,7 @@ Delete the rows marked `Example` in the sheet's Events, Clients and Client tanks
 Left to right: **Fuel · Terminal · Itinerary**. Swipe to move between them; the page follows your finger.
 
 - **Terminal:** one day at a time. The keyboard's return key starts a new line; only the orange Send button sends. Lines that each read on their own go in as separate entries; lines that belong together (a new client on one line, the address on the next) go in as one. The chip at the top opens the previous day. It only jumps to the newest entry after you send or answer something.
-- **Fuel:** the wagon's three tanks (cab to rear) with the DS hose on the left and CS on the right, every price tier, and today's clock and mileage. **View day log** at the bottom opens the company's day log full screen (✕ top right to close): fuel before loading, each load, total to account for, retained, billed, total accounted for, and over / short per fuel, plus mileage start and end. Over / short is 0 when every gallon is accounted for; it only moves when a `set tN to …` reading doesn't match the log, or a hose cycle moves fuel between tanks of different fuels. Loads more than 45 minutes apart count as separate loads.
+- **Fuel:** the wagon's three tanks (cab to rear) with the DS hose on the left and CS on the right, every price tier, and today's clock and mileage. **Day Log** at the bottom opens the company's day log full screen (✕ top right to close): fuel before loading, each load, total to account for, retained, billed, total accounted for, and over / short per fuel, plus mileage start and end. Over / short is 0 when every gallon is accounted for; it only moves when a `set tN to …` reading doesn't match the log, or a hose cycle moves fuel between tanks of different fuels. Loads more than 45 minutes apart count as separate loads.
 - **Itinerary:** the itinerary on top, then the search box and the client list. Tap a client to add a stop, › to open their card. Navigate goes to the client's plus code if there is one, otherwise their map pin, otherwise the address (the address stays on file for receipts). A stop drops off when you log a sale to that client; stops without a sale carry over. Stops are ordered as a counterclockwise loop from the shop (east of US-97 going north, west of it coming back), and you can drag ≡ to change the order.
 
 A delivery through a hose that held another fuel never asks anything: the tank drops by the gallons sold, the hose takes the new fuel, and the confirmation notes that about 10 gal of the old fuel went into the client's tank. If you pumped it back instead, log that first with `cycle`.
@@ -76,6 +76,8 @@ After changing `Code.gs` or `Core.gs`: paste both files in again, then **Deploy 
 | Second tank, same product | `add tank haystack or` |
 | Vehicles | `add vehicle pickup` · `pickup unit #: 214` |
 | Work (pickup or one-ton, not a tank wagon) | `pickup drop off 2 cases DEF at the shop` · `one ton pick up oil order at the dalles` |
+| Delete a client (or the button on their card; ✎ Fix brings them back) | `delete client john smith` |
+| Sale from the calculator | `SALE UNL 200 gal $951.80 to haystack` (no client: it asks which) |
 | Price update | `price hf1 6.019 5.979 5.939` · `unl prices 4.999, 4.959, 4.919` |
 
 Anything else is read by Claude when you have signal, and the confirmation shows how it was read. If it still doesn't match one of these, you get **Line not recognized** and nothing is saved.
@@ -86,7 +88,20 @@ Anything else is read by Claude when you have signal, and the confirmation shows
 node test/core.test.js       # the parser on real example entries
 node test/backend.test.js    # Code.gs against an in-memory sheet
 node test/route.test.js      # itinerary stop order
+node test/calc.test.js       # calculator tiers both ways
 node test/mockserver.js      # app + fake backend at http://localhost:8765 (URL …/exec, PIN 4321)
 ```
 
 `apps-script/Core.gs` is a copy of `core.js`; run `cp core.js apps-script/Core.gs` after editing it.
+
+## Fixing an entry
+
+✎ Fix takes the entry back completely: the row is marked VOID, and everything it changed outside the log is put back (a client or tank it created is removed if nothing else uses it, a field it set gets its old value, a pin goes back). Tank levels, hoses, day log and sales are worked out from the log, so they correct themselves. Then the text is back in the box to resend.
+
+## Calculator
+
+**Calc** (left of the command line) opens an Android-style calculator with a button per product. A product needs a number: `UNL 200` is 200 gal at the tier price for 200 gal; `500 ÷ OR` is how many gallons $500 buys, at the tier those gallons fall in. `=` adds the answer after the line; **enter** puts `SALE … gal $…` on the command line. The line stays until AC.
+
+## BOL
+
+**BOL** on the Fuel page makes the bill of lading as a PDF (download, or share to print). Company, address, phone, driver and the spill line come from the sheet's **BOL** tab; each tank line uses the shipping description from the **Fuels** tab (column F) for the fuel that tank is set up for.

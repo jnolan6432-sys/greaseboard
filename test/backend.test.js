@@ -13,6 +13,10 @@ Sheet.prototype.getLastRow = function () {
 Sheet.prototype.cell = function (r, c) { while (this.data.length < r) this.data.push([]); var row = this.data[r - 1]; return row[c - 1] == null ? '' : row[c - 1]; };
 Sheet.prototype.put = function (r, c, v) { while (this.data.length < r) this.data.push([]); this.data[r - 1][c - 1] = v; };
 Sheet.prototype.appendRow = function (row) { this.data.splice(this.getLastRow(), 0, row.slice()); };
+Sheet.prototype.getName = function () { return this.name; };
+Sheet.prototype.getMaxColumns = function () { return this.maxCols || 30; };
+Sheet.prototype.insertColumnsAfter = function (c, n) { this.maxCols = (this.maxCols || 30) + n; };
+Sheet.prototype.deleteRow = function (r) { this.data.splice(r - 1, 1); };
 Sheet.prototype.getRange = function (r, c, nr, nc) {
   var sh = this; nr = nr || 1; nc = nc || 1;
   return {
@@ -181,6 +185,32 @@ assert.equal(out.state.clients.filter(function (c) { return c.name === 'Haystack
 assert.ok(out.state.dayLogs && out.state.dayLogs.length, 'day log sent to the phone');
 var tankRows = sheets['Client tanks'].data.slice(1);
 assert.ok(tankRows.slice(-1)[0][3] === 'Will-call', 'new tanks start as will-call');
+
+// 5d. ✎ Fix undoes everything an entry did: Tuesday's misread sale made a client "Brian Tobias, Cs, For"
+var nCl = sheets['Clients'].getLastRow(), nCt = sheets['Client tanks'].getLastRow();
+var bad = { type: 'SALE', hose: null, gallons: 383.7, productId: 'P05', amount: 1799.17, tank: 'T3', clientId: null, clientName: 'Brian Tobias, Cs, For', vehicleId: 'V01', fuelId: 'F04', clientTankId: null };
+out = post({ entries: [{ id: 'Etue', ts: '2026-12-22T21:02:17Z', raw: '383.7 or to brian tobias, cs, for $1799.17', cmd: bad }] });
+assert.equal(sheets['Clients'].getLastRow(), nCl + 1, 'misread made a client');
+assert.equal(sheets['Client tanks'].getLastRow(), nCt + 1, 'and a tank');
+out = post({ voids: ['Etue'] });
+assert.equal(out.results[0].status, 'void');
+assert.equal(sheets['Clients'].getLastRow(), nCl, 'Fix removed the client it made');
+assert.equal(sheets['Client tanks'].getLastRow(), nCt, 'and the tank');
+assert.ok(!out.state.clients.some(function (c) { return /Cs, For/.test(c.name); }));
+// a field it set goes back to what it was
+var hay = out.state.clients.filter(function (c) { return c.name === 'Haystack'; })[0];
+var oldPhone = hay.phone;
+out = post({ entries: [{ id: 'Ephn', ts: '2026-12-22T21:05:00Z', raw: 'haystack phone: 541-000-1111', cmd: null }] });
+assert.equal(out.state.clients.filter(function (c) { return c.id === hay.id; })[0].phone, '541-000-1111');
+out = post({ voids: ['Ephn'] });
+assert.equal(out.state.clients.filter(function (c) { return c.id === hay.id; })[0].phone, oldPhone, 'phone restored');
+// delete client, then Fix brings it back
+out = post({ entries: [{ id: 'Edel', ts: '2026-12-22T21:06:00Z', raw: 'delete client palmer - shop', cmd: null }] });
+assert.ok(!out.state.clients.some(function (c) { return c.name === 'Palmer - Shop'; }), 'deleted client hidden');
+out = post({ voids: ['Edel'] });
+assert.ok(out.state.clients.some(function (c) { return c.name === 'Palmer - Shop'; }), 'Fix brought it back');
+// a Fix for an entry that never reached the sheet is quiet
+assert.equal(post({ voids: ['Enever'] }).results[0].status, 'void');
 
 // 6. Void
 out = post({ voids: ['Eddd'] });

@@ -12,6 +12,10 @@ Sheet.prototype.getLastRow = function () {
 Sheet.prototype.cell = function (r, c) { while (this.data.length < r) this.data.push([]); var row = this.data[r - 1]; return row[c - 1] == null ? '' : row[c - 1]; };
 Sheet.prototype.put = function (r, c, v) { while (this.data.length < r) this.data.push([]); this.data[r - 1][c - 1] = v; };
 Sheet.prototype.appendRow = function (row) { this.data.splice(this.getLastRow(), 0, row.slice()); };
+Sheet.prototype.getName = function () { return this.name; };
+Sheet.prototype.getMaxColumns = function () { return this.maxCols || 30; };
+Sheet.prototype.insertColumnsAfter = function (c, n) { this.maxCols = (this.maxCols || 30) + n; };
+Sheet.prototype.deleteRow = function (r) { this.data.splice(r - 1, 1); };
 Sheet.prototype.getRange = function (r, c, nr, nc) {
   var sh = this; nr = nr || 1; nc = nc || 1;
   return {
@@ -23,6 +27,8 @@ Sheet.prototype.getRange = function (r, c, nr, nc) {
 };
 
 var sheets = {
+  'BOL': new Sheet('BOL', [['Field', 'Value'], ['Company', 'Example Oil Co.'], ['Address 1', '1 Main St'], ['Address 2', 'Redmond, OR 97756'],
+    ['Phone', '541-555-0100'], ['Driver', 'Test Driver'], ['Spill line', 'SPILL RESPONSE: 1-800-555-0100']]),
   'Events': new Sheet('Events', [['Entry ID']]),
   'Fuels': new Sheet('Fuels', [['h'], ['F01', 'UNL', 'gasoline', 'gasoline', true], ['F02', 'K2', 'kerosene', 'distillate', true],
     ['F03', 'CD', 'clear diesel', 'distillate', true], ['F04', 'DD', 'dyed diesel', 'distillate', true], ['F05', 'E10', 'e10', 'gasoline', true]]),

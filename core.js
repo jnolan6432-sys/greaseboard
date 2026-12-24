@@ -210,6 +210,10 @@ var GB = (function () {
       var hp = product(state, m[2]);
       return hp ? { type: 'ADJUST_HOSE', hose: HOSES[m[1]], productId: hp.id } : null;
     }
+    if ((m = s.match(/^(?:delete|remove)\s+client\s*:?\s+(.+)$/))) {
+      var dc = clientByName(state, m[1]);
+      return dc ? { type: 'CLIENT_DELETE', clientId: dc.id, clientName: dc.name } : null;
+    }
     if ((m = s.match(/^(?:new|add)\s+client\s*:?\s+(.+)$/))) {
       var nc = splitNewClient(raw.replace(/^\s*(?:new|add)\s+client\s*:?\s+/i, ''));
       if (!nc.name) return null;
@@ -267,6 +271,24 @@ var GB = (function () {
       if (uv) return { type: 'VEHICLE_UNIT', vehicleId: uv.id, unit: m[2] };
     }
 
+    // From the calculator: "sale unl 200 gal $951.80 [to haystack] [cs]"
+    if ((m = s.match(/^sale\s+(\S+)\s+([\d.,]+)\s*(?:gal\w*)?(.*)$/))) {
+      var cp0 = product(state, m[1]);
+      if (cp0) {
+        var rest0 = m[3].replace(/,/g, ' ').trim().split(/\s+/).filter(String), amt0 = null, h0 = null, t0 = null, ppc0 = null, nm0 = [];
+        rest0.forEach(function (w) {
+          if (/^\$[\d,]*\.?\d+$/.test(w)) amt0 = num(w);
+          else if (/^@\$?[\d.]+$/.test(w)) ppc0 = num(w.slice(1));
+          else if (HOSES[w]) h0 = HOSES[w];
+          else if (/^t[123]$/.test(w)) t0 = w.toUpperCase();
+          else if (w !== 'to' && w !== 'for' && w !== 'at') nm0.push(w);
+        });
+        var cl0 = nm0.length ? clientByName(state, nm0.join(' ')) : null;
+        return { type: 'SALE', hose: h0, gallons: num(m[2]), productId: cp0.id, amount: amt0, tank: t0, ppgCustom: ppc0,
+                 clientId: cl0 ? cl0.id : null, clientName: cl0 || !nm0.length ? null : titleCase(nm0.join(' ')) };
+      }
+    }
+
     // SALE or LOAD: [hose] <gallons> <product> to <client | tN> [$amount] [tN]
     var hose = null, body = s;
     if ((m = body.match(/^(ds|cs|dh|ch)\s+(.+)$/))) { hose = HOSES[m[1]]; body = m[2]; }
@@ -277,12 +299,14 @@ var GB = (function () {
         var lt = target.match(/^t([123])$/);
         if (lt) return { type: 'LOAD', tank: 'T' + lt[1], gallons: g2, productId: gp.id };
         var amount = null, tank = null, ppgCustom = null, keep = [];
-        var words = target.replace(/@\s+/g, '@').split(' ');
+        var words = target.replace(/@\s+/g, '@').replace(/,/g, ' ').trim().split(/\s+/);
         for (var wi = 0; wi < words.length; wi++) {
           var w = words[wi];
           if (/^@\$?[\d.]+$/.test(w)) ppgCustom = num(w.slice(1));
           else if (/^\$[\d,]+(\.\d+)?$/.test(w) || /^[\d,]*\.\d{2}$/.test(w)) amount = num(w);
           else if (/^t[123]$/.test(w)) tank = w.toUpperCase();
+          else if (HOSES[w] && !hose) hose = HOSES[w];
+          else if (w === 'for' || w === 'at' || w === 'hose') { /* "for $1799.17", "cs hose" */ }
           else if (w === 'mixed') { /* the hose went into the client: that's the default now */ }
           else if (w !== 'from' && w !== 'custom') keep.push(w);
         }
@@ -423,6 +447,17 @@ var GB = (function () {
           var existing = clientByName(state, c.clientName);
           if (existing) c.clientId = existing.id; else out.isNewClient = true;
         }
+        // no client named (e.g. a sale sent from the calculator): ask, offering today's stops first
+        if (!c.clientId && !c.clientName) {
+          var sug = (state.suggestClients || []).map(function (id) { return clientById(state, id); }).filter(Boolean);
+          if (sug.length < 6) (state.clients || []).slice().sort(function (a, b) { return String(b.lastDelivery || '').localeCompare(String(a.lastDelivery || '')); })
+            .forEach(function (x) { if (sug.length < 6 && sug.indexOf(x) < 0) sug.push(x); });
+          out.ask = { field: 'clientId', question: 'Which client? (Or ✎ Fix and add "to <name>".)',
+            options: sug.map(function (x) { return { value: x.id, label: x.name }; }) };
+          out.isNewClient = false;
+          out.line = 'SALE · ? · ' + p.code + ' · ' + gal(c.gallons) + (c.amount != null ? ' · ' + money(c.amount) : '');
+          break;
+        }
         var cname = c.clientId ? clientById(state, c.clientId).name : c.clientName;
         // client tank
         if (c.clientId && !c.clientTankId) {
@@ -509,6 +544,14 @@ var GB = (function () {
         if (hold && hold === c.fuelId) out.warnings.push(c.hose + ' already held ' + fuelCode(state, hold) + '. Nothing changes in the hose.');
         if (stk.gal - c.gallons < 0) out.warnings.push(c.srcTank + ' only shows ' + gal(stk.gal) + '.');
         c.note = 'Cycled ' + c.hose + ': ' + gal(c.gallons) + ' ' + fuelCode(state, hold) + ' into ' + c.tank + ', refilled from ' + c.srcTank;
+        break;
+      }
+
+      case 'CLIENT_DELETE': {
+        var dl = clientById(state, c.clientId);
+        out.line = 'DELETE CLIENT · ' + (dl ? dl.name : c.clientName);
+        if (dl && dl.deliveries) out.warnings.push('Their ' + dl.deliveries + ' past deliver' + (dl.deliveries === 1 ? 'y stays' : 'ies stay') + ' in the log. ✎ Fix brings the client back.');
+        else out.warnings.push('✎ Fix brings the client back.');
         break;
       }
 
@@ -658,6 +701,9 @@ var GB = (function () {
         if (cmd.fuelId) w.hoses[cmd.hose] = cmd.fuelId;
         break;
       }
+      case 'CLIENT_DELETE':
+        state.clients = (state.clients || []).filter(function (x) { return x.id !== cmd.clientId; });
+        break;
       case 'CLIENT_ADD': {
         if (!cmd.clientId) ensureClient(state, cmd);
         var na = clientById(state, cmd.clientId);

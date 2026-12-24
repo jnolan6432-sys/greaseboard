@@ -18,7 +18,7 @@
   var viewDay = null;                                       // terminal day shown; null = today
   var stickBottom = true;
   var state;                                      // base + queued entries
-  var inflight = false;
+  var inflight = false, inflightIds = {};
 
   function emptyState() {
     return { products: [], fuels: {}, prices: {}, tiers: [0, 100, 400.001], vehicles: [],
@@ -27,6 +27,9 @@
   function derive() {
     state = JSON.parse(JSON.stringify(base || emptyState()));
     queue.entries.forEach(function (e) { if (e.cmd) GB.apply(e.cmd, state, e.ts); });
+    // a sale with no client asks "Which client?", offering today's stops first
+    state.suggestClients = (typeof itin !== 'undefined' && itin ? itin.stops : []).map(function (s) {
+      var c = s.clientId ? GB.clientById(state, s.clientId) : GB.clientByName(state, s.name); return c && c.id; }).filter(Boolean);
   }
   function save() {
     LS.set('queue', queue); LS.set('thread', thread.slice(-600)); LS.set('localAsk', localAsk); LS.set('itin', itin);
@@ -123,8 +126,10 @@
   function fix(id) {
     var me = meBubble(id), b = bubble(id);
     var qi = queue.entries.findIndex(function (e) { return e.id === id; });
-    if (qi >= 0) queue.entries.splice(qi, 1);      // never reached the sheet: just drop it
-    else queue.voids.push(id);                       // already in the sheet: mark it VOID there
+    // Not sent yet: just drop it. Already sent (or on its way right now): mark it VOID in the sheet,
+    // which also takes back everything it did there (a client it made, a field it set, the tank math).
+    if (qi >= 0 && !inflightIds[id]) queue.entries.splice(qi, 1);
+    else { if (qi >= 0) queue.entries.splice(qi, 1); queue.voids.push(id); }
     delete localAsk[id];
     if (me) me.void = true;
     if (b) { b.void = true; b.ask = null; b.chips = []; }
@@ -148,7 +153,7 @@
   }
 
   // The sheet's code has to be re-deployed after some app updates. Until it is, say so plainly.
-  var NEED_BACKEND = '2026-12-22b', backendOld = LS.get('backendOld', false);
+  var NEED_BACKEND = '2026-12-24', backendOld = LS.get('backendOld', false);
   function noteBackend(out) { backendOld = !out.backend || out.backend < NEED_BACKEND; LS.set('backendOld', backendOld); }
   function flush() {
     setPill();
@@ -156,11 +161,12 @@
     var sent = { entries: queue.entries.slice(), resolves: queue.resolves.slice(), voids: queue.voids.slice() };
     var hasWork = sent.entries.length || sent.resolves.length || sent.voids.length;
     inflight = true; setPill();
+    inflightIds = {}; sent.entries.forEach(function (e) { inflightIds[e.id] = 1; });
     var req = hasWork
       ? fetch(cfg.url, { method: 'POST', body: JSON.stringify({ pin: cfg.pin, entries: sent.entries, resolves: sent.resolves, voids: sent.voids }) })
       : fetch(cfg.url + (cfg.url.indexOf('?') < 0 ? '?' : '&') + 'pin=' + encodeURIComponent(cfg.pin));
     req.then(function (res) { return res.json(); }).then(function (out) {
-      inflight = false;
+      inflight = false; inflightIds = {};
       if (out.error === 'bad-pin') { openSettings('The PIN didn\'t match. Check it and try again.'); setPill(); return; }
       if (out.error) throw new Error(out.error);
       (out.results || []).forEach(applyResult);
@@ -178,7 +184,7 @@
       derive(); save(); render();
       if (queue.entries.length || queue.resolves.length || queue.voids.length) flush();
     }).catch(function () {
-      inflight = false; setPill();
+      inflight = false; inflightIds = {}; setPill();
     });
   }
 
@@ -319,9 +325,121 @@
     var mt = (state.milesToday || {})[w.vehicleId];
     h.push('<div class="today">' + (state.clockedIn ? 'Clocked in' : 'Clocked out') + ' · ' + (mt ? mt.count : 0) + ' mileage reading' + ((mt ? mt.count : 0) === 1 ? '' : 's') +
       ' · Synced ' + (lastSync ? hhmm(lastSync) : 'never') + '</div>');
-    h.push('<button type="button" class="daylogbtn" data-daylog="1">View day log</button>');
+    h.push('<div class="fuelbtns"><button type="button" class="daylogbtn" data-daylog="1">Day Log</button><button type="button" class="daylogbtn" data-bol="1">BOL</button></div>');
     $('stateBody').innerHTML = h.join('');
     if (!$('dayLog').hidden) renderDayLog();
+  }
+
+
+  // ---------- calculator ----------
+  // Opens over the Terminal from the Calc button. The line stays until AC, even if you close it.
+  var calcOpen = false, calcToks = LS.get('calcToks', []), calcRes = null;
+  var CALC_KEYS = [
+    ['AC', 'exit', '@', 'enter'],
+    ['E10', 'PUC', 'HF2', 'HF1'],
+    ['UNL', 'B5', 'OR', '÷'],
+    ['7', '8', '9', '×'],
+    ['4', '5', '6', '−'],
+    ['1', '2', '3', '+'],
+    ['0', '.', '⌫', '=']
+  ];
+  function calcProduct(codeTxt) { return (state.products || []).filter(function (p) { return p.code === codeTxt; })[0]; }
+  function renderCalcKeys() {
+    $('calcKeys').innerHTML = CALC_KEYS.map(function (row) {
+      return row.map(function (k) {
+        if (!k) return '<span></span>';
+        var p = calcProduct(k), f = p && (state.fuels || {})[p.fuelId] || {};
+        if (k === 'exit') return '<button type="button" class="k exit" id="calcClose" aria-label="Close calculator">exit</button>';
+        var cls = k === '@' ? 'k op at' : k === 'AC' ? 'k ac' : k === 'enter' ? 'k enter' : k === '=' ? 'k eq' : GBCalc.OPS[k] ? 'k op' : k === '⌫' ? 'k bs' :
+          /^[\d.]$/.test(k) ? 'k num' : 'k fuel ' + (f.cls || '');
+        return '<button type="button" class="' + cls + '" data-ck="' + esc(k) + '">' + esc(k) + '</button>';
+      }).join('');
+    }).join('');
+  }
+  function renderCalc() {
+    var expr = GBCalc.display(calcToks, state);
+    $('calcExpr').innerHTML = esc(expr || '0') + (calcRes && !calcRes.error ? ' <b>= ' + esc(calcRes.text) + '</b>' : '');
+    $('calcMsg').textContent = calcRes ? (calcRes.error || calcRes.tieNote || '') : '';
+    $('calcMsg').className = 'cmsg' + (calcRes && calcRes.error ? ' err' : '');
+    LS.set('calcToks', calcToks);
+    var d = $('calcExpr'), n = d.textContent.length;
+    d.style.fontSize = n > 30 ? '20px' : n > 22 ? '25px' : n > 16 ? '30px' : '';   // shrink to keep the whole line in view
+    d.scrollLeft = d.scrollWidth;
+  }
+  function calcKey(k) {
+    var last = calcToks[calcToks.length - 1], done = calcRes && !calcRes.error;
+    if (k === 'AC') { calcToks = []; calcRes = null; }
+    else if (k === 'enter') {
+      if (!calcRes) calcRes = GBCalc.evaluate(calcToks, state, { divTie: 'fewer' });
+      if (calcRes.error) { renderCalc(); return; }
+      var line = GBCalc.command(calcRes, state);
+      closeCalc(); fill(line + (/^SALE /.test(line) ? ' to ' : ''));
+      return;
+    }
+    else if (k === '=') { if (calcToks.length) calcRes = GBCalc.evaluate(calcToks, state, { divTie: 'fewer' }); }
+    else if (k === '⌫') {
+      if (calcRes) calcRes = null;
+      else if (last && last.t === 'num' && last.s.length > 1) last.s = last.s.slice(0, -1);
+      else calcToks.pop();
+    }
+    else if (/^[\d.]$/.test(k)) {
+      if (done) { calcToks = []; calcRes = null; last = null; }
+      calcRes = null;
+      if (last && last.t === 'num') { if (k !== '.' || last.s.indexOf('.') < 0) last.s += k; }
+      else calcToks.push({ t: 'num', s: k === '.' ? '0.' : k });
+    }
+    else if (k === '@') {
+      if (done) return;
+      calcRes = null;
+      if (last && last.t !== 'op' && last.t !== 'at') calcToks.push({ t: 'at', s: '@' });
+    }
+    else if (GBCalc.OPS[k]) {
+      if (done) { calcToks = [{ t: 'num', s: calcRes.text.replace(/,/g, '') }]; last = calcToks[0]; }
+      calcRes = null;
+      if (last && last.t === 'op') last.s = k;
+      else if (last || k === '−') calcToks.push({ t: 'op', s: k });
+    }
+    else {
+      var p = calcProduct(k); if (!p) return;
+      if (done) { calcToks = []; last = null; }
+      calcRes = null;
+      if (last && last.t === 'fuel') last.id = p.id; else calcToks.push({ t: 'fuel', id: p.id, s: k });
+    }
+    renderCalc();
+  }
+  function openCalc() {
+    calcOpen = true; $('calc').hidden = false;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    renderCalcKeys(); renderCalc();
+  }
+  function closeCalc() { calcOpen = false; $('calc').hidden = true; }
+
+
+  // ---------- BOL ----------
+  function openBol() {
+    var L = GBBol.lines(state, new Date()), b = state.bol || {};
+    var h = '<div class="dlhead"><h2>BOL · ' + esc(GBBol.dateLine(new Date())) + '</h2><button type="button" id="bolClose" class="x" aria-label="Close">✕</button></div>';
+    if (!b.company) h += '<p class="dlnote">⚠ The sheet\'s BOL tab is empty (company, address, driver). Update the backend, or fill in that tab.</p>';
+    h += '<div class="card bolprev"><div class="bco">' + esc(L.company) + '</div><div class="brow"><div>' + L.info.map(esc).join('<br>') + '</div><div class="br">' +
+      L.right.map(esc).join('<br>') + '</div></div>' + L.tanks.map(function (t) {
+        return '<div class="bt"><b>' + esc(t.label) + '</b><span>' + (esc(t.ship) || '<i>no fuel set</i>') + '</span></div>'; }).join('') +
+      '<div class="bsp">' + esc(L.spill) + '</div></div>';
+    h += '<div class="fuelbtns"><button type="button" class="daylogbtn" id="bolPdf">Download PDF</button>' +
+      (navigator.share ? '<button type="button" class="daylogbtn" id="bolShare">Share / Print</button>' : '') + '</div>';
+    h += '<p class="dlnote">Each tank gets the shipping description for the fuel it\'s set up for, even when empty. Change a tank\'s fuel with <code>set t2 to 0 unl</code>.</p>';
+    $('bolBody').innerHTML = h; $('bol').hidden = false;
+  }
+  function bolPdf(share) {
+    var name = 'BOL ' + new Date().toISOString().slice(0, 10) + '.pdf';
+    GBBol.pdf(state, new Date()).then(function (bytes) {
+      var blob = new Blob([bytes], { type: 'application/pdf' });
+      if (share && navigator.canShare) {
+        var file = new File([blob], name, { type: 'application/pdf' });
+        if (navigator.canShare({ files: [file] })) return navigator.share({ files: [file], title: name }).catch(function () {});
+      }
+      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    }).catch(function () { alertLine('Couldn\'t build the BOL. Open the app once with signal so it can save the BOL fonts.'); });
   }
 
   // ---------- day log ----------
@@ -374,7 +492,7 @@
   }
 
   // ---------- itinerary + clients ----------
-  var openClient = null, openStop = null, listOpen = false;
+  var openClient = null, openStop = null, listOpen = false, delArm = null;
 
   function clientOf(stop) {
     return (stop.clientId && GB.clientById(state, stop.clientId)) || GB.clientByName(state, stop.name) || null;
@@ -504,6 +622,8 @@
     var chips = GB.chipsForClient(state, c.id);
     if (chips.length) h += '<div class="chips" style="margin-top:12px">' + chips.map(function (ch) {
       return '<button type="button" class="chip" data-fill="' + esc(ch.fill) + '">+ ' + esc(ch.label) + '</button>'; }).join('') + '</div>';
+    h += '<button type="button" class="delclient' + (delArm === c.id ? ' armed' : '') + '" data-delclient="' + esc(c.id) + '">' +
+      (delArm === c.id ? 'Tap again to delete ' + esc(c.name) : 'Delete client') + '</button>';
     return h;
   }
 
@@ -551,13 +671,19 @@
     tr.classList.toggle('snap', !!animate);
     tr.style.transform = 'translateX(' + px + 'px)';
   }
-  function show(view, animate) {
+  // The keyboard comes up on the Terminal and goes away on Fuel and Itinerary. You can still put it
+  // away on the Terminal yourself; it only comes back when you return to the Terminal.
+  function show(view, animate, keepKeyboard) {
     var i = Math.max(0, VIEWS.indexOf(view));
+    if (!keepKeyboard) {
+      if (view === 'terminal' && !$('entry').disabled && !calcOpen) { try { $('entry').focus({ preventScroll: true }); } catch (e) { $('entry').focus(); } }
+      else if (document.activeElement && document.activeElement.blur && view !== 'terminal') document.activeElement.blur();
+    }
     document.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('on', t.dataset.view === view); });
     document.querySelectorAll('.view').forEach(function (v) { v.classList.toggle('on', v.id === view); });
     trackTo(-i * $('main').clientWidth, animate !== false);
   }
-  window.addEventListener('resize', function () { show(current(), false); });
+  window.addEventListener('resize', function () { show(current(), false, true); });
   function current() { var v = document.querySelector('.view.on'); return v ? v.id : 'terminal'; }
   function fill(text) { show('terminal'); var i = $('entry'); i.value = text; sizeEntry(); i.focus(); i.setSelectionRange(text.length, text.length); }
   function pinHere(clientId) {
@@ -596,6 +722,23 @@
     else if (t.dataset.unstop) { itin.stops = itin.stops.filter(function (x) { return x.id !== t.dataset.unstop; }); save(); renderClients(); }
     else if (t.dataset.needs) { openStop = openStop === t.dataset.needs ? null : t.dataset.needs; renderClients(); }
     else if (t.dataset.pin) pinHere(t.dataset.pin);
+    else if (t.dataset.delclient) {
+      // two taps, no pop-up: the first arms the button, the second sends "delete client <name>"
+      var dcl = GB.clientById(state, t.dataset.delclient);
+      if (delArm !== t.dataset.delclient) { delArm = t.dataset.delclient; renderClients(); setTimeout(function () { if (delArm) { delArm = null; renderClients(); } }, 4000); }
+      else if (dcl) {
+        delArm = null; openClient = null;
+        itin.stops = itin.stops.filter(function (x) { return clientOf(x) !== dcl; });
+        send('delete client ' + dcl.name); renderClients();
+      }
+    }
+    else if (t.dataset.bol) openBol();
+    else if (t.dataset.ck != null) calcKey(t.dataset.ck);
+    else if (t.id === 'calcBtn') openCalc();
+    else if (t.id === 'calcClose') { closeCalc(); show('terminal', false); }
+    else if (t.id === 'bolClose') $('bol').hidden = true;
+    else if (t.id === 'bolPdf') bolPdf(false);
+    else if (t.id === 'bolShare') bolPdf(true);
     else if (t.dataset.openname) {
       var oc = GB.clientByName(state, t.dataset.openname);
       if (oc) { openClient = oc.id; renderClients(); show('clients'); $('clients').scrollTop = 0; }
@@ -658,6 +801,7 @@
   function sizeEntry() { var i = $('entry'); i.style.height = 'auto'; i.style.height = Math.min(Math.max(i.scrollHeight, 48), 150) + 'px'; }
   $('sendBtn').addEventListener('click', submitEntry);
   $('sendBtn').addEventListener('mousedown', function (e) { e.preventDefault(); });   // keep the keyboard up
+  $('calc').addEventListener('mousedown', function (e) { if (e.target.closest('button')) e.preventDefault(); });
   $('entry').addEventListener('input', sizeEntry);
   $('entry').addEventListener('focus', refreshHere);
   $('clientSearch').addEventListener('input', function () {

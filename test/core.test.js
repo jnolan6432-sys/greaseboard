@@ -206,6 +206,17 @@ var e21 = dl2[dl2.length - 1];
 assert.equal(e21.loads.length, 2, 'loads hours apart are separate trips');
 assert.equal(e21.overShort.UNL, -5);
 
+// round 4: Tuesday's misreads, calculator sales, delete client
+var tb = GB.parse('383.7 or to haystack, cs, for $1799.17', state);
+assert.equal(tb.hose, 'CS'); assert.equal(tb.amount, 1799.17); assert.ok(tb.clientId, '"cs," and "for" are not part of the name');
+var cs1 = GB.parse('SALE UNL 200 gal $951.80', state);
+assert.equal(cs1.type, 'SALE'); assert.equal(cs1.gallons, 200); assert.equal(cs1.amount, 951.8); assert.equal(cs1.clientId, null); assert.equal(cs1.clientName, null);
+var cr1 = GB.resolve(cs1, state); assert.equal(cr1.ask.field, 'clientId', 'no client: it asks which');
+assert.equal(GB.parse('sale or 106.63 gal $500 to haystack cs', state).hose, 'CS');
+assert.ok(GB.parse('sale or 106.63 gal $500 to haystack', state).clientId);
+var dc = run('delete client palmer - shop'); assert.equal(dc.cmd.type, 'CLIENT_DELETE');
+assert.ok(!GB.clientByName(state, 'palmer - shop'), 'gone from the phone');
+
 console.log('\nThings the phone hands to Claude:');
 ['dropped 2 cases def at the shop', 'Hank called, wants a fill on the red tank next week'].forEach(function (t) {
   assert.equal(GB.parse(t, state), null);

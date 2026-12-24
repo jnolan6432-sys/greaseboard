@@ -32,6 +32,7 @@
       <div id="thread" class="thread" aria-live="polite"></div>
       <div id="lockBanner" class="lock" hidden>Answer the question above first.</div>
       <div class="entry">
+        <button id="calcBtn" type="button" aria-label="Calculator">Calc</button>
         <textarea id="entry" rows="1" enterkeyhint="enter" autocomplete="off" autocapitalize="off" autocorrect="on" spellcheck="true"
                   data-lpignore="true" data-form-type="other" placeholder="cs 100 hf2 to haystack $678.90"></textarea>
         <button id="sendBtn" type="button">Send</button>
@@ -52,6 +53,11 @@
   </div></main>
 
   <div id="dayLog" class="overlay" hidden><div id="dayLogBody"></div></div>
+  <div id="bol" class="overlay" hidden><div id="bolBody"></div></div>
+  <div id="calc" class="overlay calc" hidden>
+    <div class="calcdisp"><div id="calcExpr" class="expr"></div><div id="calcMsg" class="cmsg"></div></div>
+    <div id="calcKeys" class="keys"></div>
+  </div>
 
   <dialog id="settings">
     <form method="dialog" id="settingsForm">
@@ -63,7 +69,7 @@
         <input id="setPin" type="text" class="pin" inputmode="numeric" autocomplete="off" data-lpignore="true" required>
       </label>
       <p id="setMsg" class="msg"></p>
-      <p class="ver">App version 2026-12-22c (return key · day log · plus codes · work · backend check)</p>
+      <p class="ver">App version 2026-12-24 (undo · delete client · BOL · calculator)</p>
       <div class="row">
         <button type="button" id="setCancel" class="ghost">Cancel</button>
         <button type="submit" id="setSave">Save and connect</button>
@@ -73,6 +79,8 @@
 
   <script src="core.js"></script>
   <script src="route.js"></script>
+  <script src="calc.js"></script>
+  <script src="bol.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
