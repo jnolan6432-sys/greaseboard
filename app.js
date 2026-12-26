@@ -646,17 +646,17 @@
       '<div class="kv"><span>Plus code</span><span>' + (c.plusCode ? esc(c.plusCode) : add(c.name + ' plus code: ')) + '</span></div>' +
       (c.notes ? '<div class="kv"><span>Notes</span><span>' + esc(c.notes) + '</span></div>' : '') + '</div>';
     var tanks = (state.ctanks || []).filter(function (t) { return t.clientId === c.id; });
-    h += '<div class="card" style="margin-top:12px"><h3>Tanks</h3>';
+    h += '<div class="card" style="margin-top:12px"><div class="chead"><h3>Tanks</h3>' + add('add tank ' + c.name + ' ') + '</div>';
     if (!tanks.length) h += '<div class="empty">No tanks yet.</div>';
     tanks.forEach(function (t) {
       var p = GB.productById(state, t.productId) || { code: t.productId };
       h += '<div class="kv"><span><b style="color:var(--text)">' + esc(p.code) + '</b>' + (t.notes ? ' · ' + esc(t.notes) : '') +
         (t.status === 'Keep-fill' ? ' <span class="badge kf">Keep-fill</span>' : '') + '</span><span>' +
-        (t.capacity ? esc(t.capacity) + ' gal' : '<button type="button" class="chip" data-fill="' + esc(c.name + ' ' + p.code + ' tank capacity: ') + '">+ Capacity</button>') + '</span></div>';
+        (t.capacity ? esc(t.capacity) + ' gal' : '<button type="button" class="chip" data-fill="' + esc(c.name + ' ' + p.code + ' tank capacity: ') + '">+ Add</button>') + '</span></div>';
     });
     h += '</div>';
     var hist = fillHistory(c);
-    h += '<div class="card" style="margin-top:12px"><h3>Fill-ups</h3>' + (hist || '<div class="empty">None yet.</div>') + '</div>';
+    h += '<div class="card" style="margin-top:12px"><div class="chead"><h3>History</h3></div>' + (hist || '<div class="empty">None yet.</div>') + '</div>';
     h += '<button type="button" class="delclient' + (delArm === c.id ? ' armed' : '') + '" data-delclient="' + esc(c.id) + '">' +
       (delArm === c.id ? 'Tap again to delete ' + esc(c.name) : 'Delete client') + '</button>';
     return h;
