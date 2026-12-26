@@ -644,7 +644,6 @@
     h += '<div class="card"><div class="kv"><span>Address</span><span>' + (c.address ? esc(c.address) : add(c.name + ' address: ')) + '</span></div>' +
       '<div class="kv"><span>Phone</span><span>' + (c.phone ? esc(c.phone) : add(c.name + ' phone: ')) + '</span></div>' +
       '<div class="kv"><span>Plus code</span><span>' + (c.plusCode ? esc(c.plusCode) : add(c.name + ' plus code: ')) + '</span></div>' +
-      '<div class="kv"><span>Navigate to</span><span>' + (c.plusCode ? 'Plus code' : c.lat == null ? (c.address ? 'Address' : '—') : c.pinSrc === 'gps' ? 'Pin from a delivery' : 'Address') + '</span></div>' +
       (c.notes ? '<div class="kv"><span>Notes</span><span>' + esc(c.notes) + '</span></div>' : '') + '</div>';
     var tanks = (state.ctanks || []).filter(function (t) { return t.clientId === c.id; });
     h += '<div class="card" style="margin-top:12px"><h3>Tanks</h3>';

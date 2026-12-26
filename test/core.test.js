@@ -234,6 +234,9 @@ assert.deepEqual(fu2, fu1);
 assert.ok(/^FUEL UP · .*64\.3 gal/.test(GB.resolve(fu1, state).line));
 assert.equal(GB.navTarget({ plusCode: 'XJHQ+J6W', address: '60005 Cinder Butte Rd, #1' }).indexOf('#'), -1, 'no "#1" after the plus code');
 
+assert.equal(GB.navTarget({ plusCode: 'XJHQ+J6W', address: '60005 Cinder Butte Rd, #1, Bend, OR 97702' }), 'XJHQ+J6W Bend');
+assert.equal(GB.navTarget({ address: '60005 Cinder Butte Rd, #1', lat: 44, lng: -121 }), '60005 Cinder Butte Rd', 'address beats a pin; unit dropped');
+assert.equal(GB.mapsAddress('123 Main St Apt 4, Redmond'), '123 Main St, Redmond');
 console.log('\nThings the phone hands to Claude:');
 ['dropped 2 cases def at the shop', 'Hank called, wants a fill on the red tank next week'].forEach(function (t) {
   assert.equal(GB.parse(t, state), null);

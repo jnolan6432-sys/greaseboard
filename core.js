@@ -782,6 +782,15 @@ var GB = (function () {
     return state;
   }
   // Where Navigate goes: the plus code if there is one, else the map pin, else the address.
+  // What Navigate sends to Google Maps: the plus code by default, else the address (unit / suite / # dropped,
+  // Google only needs the street), else a pin. The card keeps the full address for receipts.
+  function mapsAddress(address) {
+    return String(address || '').split(',').map(function (x) { return x.trim(); }).filter(function (x) {
+      return x && !/^(#|(apt|apartment|unit|suite|ste|bldg|building|space|spc|lot|no\.?)\b)/i.test(x);
+    }).map(function (x) {
+      return x.replace(/\s+(?:#\s*\w+|(?:apt|apartment|unit|suite|ste|bldg|space|spc)\.?\s*\w+)$/i, '');
+    }).join(', ');
+  }
   function navTarget(c) {
     if (!c) return '';
     if (c.plusCode) {
@@ -789,8 +798,9 @@ var GB = (function () {
       if (!full && !/\s/.test(pc) && cityOf(c.address)) return pc + ' ' + cityOf(c.address);   // Google finds it near that town
       return full || /\s/.test(pc) ? pc : (plusFull(pc) || pc);
     }
-    if (c.lat != null && c.lng != null && c.lat !== '' ) return c.lat + ',' + c.lng;
-    return c.address || '';
+    if (c.address) return mapsAddress(c.address);
+    if (c.lat != null && c.lng != null && c.lat !== '') return c.lat + ',' + c.lng;
+    return '';
   }
 
   // ---------- day log (the company's fuel in / out sheet) ----------
@@ -886,7 +896,7 @@ var GB = (function () {
     product: product, productById: productById, clientByName: clientByName, clientById: clientById,
     fuelCode: fuelCode, money: money, gal: gal, norm: norm, tierPrice: tierPrice,
     companyRound: companyRound, saleTotal: saleTotal, hoseVol: hoseVol, cityOf: cityOf,
-    plusDecode: plusDecode, plusFull: plusFull, splitNewClient: splitNewClient, navTarget: navTarget, dayLog: dayLog
+    plusDecode: plusDecode, plusFull: plusFull, splitNewClient: splitNewClient, navTarget: navTarget, mapsAddress: mapsAddress, dayLog: dayLog
   };
 })();
 if (typeof module !== 'undefined') module.exports = GB;
