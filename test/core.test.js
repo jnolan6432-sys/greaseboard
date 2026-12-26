@@ -238,6 +238,15 @@ assert.equal(GB.navTarget({ plusCode: 'XJHQ+J6W', address: '60005 Cinder Butte R
 assert.equal(GB.navTarget({ plusCode: 'XJHQ+J6W', address: '60005 Cinder Butte Rd, #1, Bend, OR 97702' }), 'XJHQ+J6W Bend');
 assert.equal(GB.navTarget({ address: '60005 Cinder Butte Rd, #1', lat: 44, lng: -121 }), '60005 Cinder Butte Rd', 'address beats a pin; unit dropped');
 assert.equal(GB.mapsAddress('123 Main St Apt 4, Redmond'), '123 Main St, Redmond');
+// History + Add: a past fill-up, no tanks touched
+var hs0 = JSON.stringify(state.wagon);
+var hs = GB.parse('haystack history: 12/20 unl 44', Object.assign({}, state, { now: '2026-12-26T12:00:00' }));
+assert.equal(hs.type, 'HISTORY'); assert.equal(hs.fillDate, '2026-12-20'); assert.equal(hs.gallons, 44);
+assert.equal(GB.parse('haystack history 20 dec or 245.6 gal', Object.assign({}, state, { now: '2026-12-26T12:00:00' })).fillDate, '2026-12-20');
+assert.equal(GB.parse('haystack history: 12/28 unl 44', Object.assign({}, state, { now: '2026-12-26T12:00:00' })).fillDate, '2025-12-28', 'no year: the last one that has happened');
+var hr = run('haystack history: 12/20/26 unl 44');
+assert.ok(/^HISTORY · Haystack · 2026-12-20 · UNL 44 gal/.test(hr.line), hr.line);
+assert.equal(JSON.stringify(state.wagon), hs0, 'wagon untouched');
 console.log('\nThings the phone hands to Claude:');
 ['dropped 2 cases def at the shop', 'Hank called, wants a fill on the red tank next week'].forEach(function (t) {
   assert.equal(GB.parse(t, state), null);

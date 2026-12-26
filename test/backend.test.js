@@ -228,5 +228,11 @@ out = post({ entries: [{ id: 'Efu1', ts: '2026-12-26T16:00:00Z', raw: '188 fuel 
 assert.equal(out.results[0].status, 'ok');
 var fr = sheets['Events'].data.filter(function (r) { return r[0] === 'Efu1'; })[0];
 assert.equal(fr[2], 'FUEL_UP'); assert.equal(fr[8], 64.3); assert.equal(fr[11], '', 'no wagon tank');
+var hcmd = GB.resolve(GB.parse('haystack history: 12/20/26 unl 44', s5), s5).cmd;
+out = post({ entries: [{ id: 'Ehi1', ts: '2026-12-26T16:05:00Z', raw: 'haystack history: 12/20/26 unl 44', cmd: hcmd }] });
+assert.equal(out.results[0].status, 'ok');
+var s6 = JSON.parse(sandbox.doGet({ parameter: { pin: '4321' } }).text).state;
+var hay6 = s6.clients.filter(function (c) { return c.name === 'Haystack'; })[0];
+assert.ok(hay6.fills.some(function (f) { return f.past && /^2026-12-20/.test(f.ts) && f.gallons === 44; }), 'past fill-up in History');
 console.log('\nBackend checks passed. Events written:');
 sheets['Events'].data.slice(1).forEach(function (r) { console.log('  ' + [r[0], r[2], r[4], r[6], r[8], r[11], r[12], r[15], r[17]].join(' | ')); });

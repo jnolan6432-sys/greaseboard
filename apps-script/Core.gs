@@ -282,6 +282,25 @@ var GB = (function () {
       if (uv) return { type: 'VEHICLE_UNIT', vehicleId: uv.id, unit: m[2] };
     }
 
+    // A past fill-up for the card's History (no tanks, no stock count): "sky service history: 12/20 unl 44"
+    if ((m = s.match(/^(.+?)\s+history\s*:?\s+(.+)$/))) {
+      var hcl = clientByName(state, m[1]);
+      if (hcl) {
+        var hw = m[2].replace(/,/g, ' ').split(/\s+/).filter(String), hd = null, hp = null, hg = null, hrest = [];
+        for (var hi = 0; hi < hw.length; hi++) {
+          var x = hw[hi], y = hw[hi + 1];
+          var dd = parseDay(x + (y && MONTHS[y.slice(0, 3)] != null ? ' ' + y : ''), state.now);
+          if (!hd && dd) { hd = dd; if (y && MONTHS[y.slice(0, 3)] != null) hi++; continue; }
+          if (!hd && MONTHS[x.slice(0, 3)] != null && y && (hd = parseDay(y + ' ' + x, state.now))) { hi++; continue; }
+          if (!hp && product(state, x)) { hp = product(state, x); continue; }
+          if (hg == null && /^[\d.]+(?:gal\w*)?$/.test(x)) { hg = num(x); continue; }
+          if (/^gal\w*$/.test(x)) continue;
+          hrest.push(x);
+        }
+        if (hd && hp && hg != null && !hrest.length) return { type: 'HISTORY', clientId: hcl.id, productId: hp.id, gallons: hg, fillDate: hd };
+      }
+    }
+
     // From the calculator: "sale unl 200 gal $951.80 [to haystack] [cs]"
     if ((m = s.match(/^(?:(ds|cs|dh|ch)\s+)?sale\s+(\S+)\s+([\d.,]+)\s*(?:gal\w*)?(.*)$/))) {
       var cp0 = product(state, m[2]);
@@ -407,6 +426,18 @@ var GB = (function () {
     return pr[idx] != null ? pr[idx] : null;
   }
 
+  // "12/20", "12/20/26", "20 dec", "dec 20" -> "2026-12-20"; no year = the latest such date not after today
+  var MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+  function parseDay(t, now) {
+    var n = now ? new Date(now) : new Date(), m, mo, d, y = null;
+    t = String(t).toLowerCase().replace(/\./g, '');
+    if ((m = t.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/))) { mo = +m[1] - 1; d = +m[2]; if (m[3]) y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; }
+    else if ((m = t.match(/^(\d{1,2})\s+([a-z]{3})[a-z]*$/)) && MONTHS[m[2]] != null) { d = +m[1]; mo = MONTHS[m[2]]; }
+    else return null;
+    if (mo < 0 || mo > 11 || d < 1 || d > 31) return null;
+    if (y == null) { y = n.getFullYear(); if (new Date(y, mo, d) > n) y--; }
+    return y + '-' + (mo < 9 ? '0' : '') + (mo + 1) + '-' + (d < 10 ? '0' : '') + d;
+  }
   function today(ts) {
     var d = ts ? new Date(ts) : new Date();
     return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
@@ -670,6 +701,14 @@ var GB = (function () {
         out.line = vehicleLabel(state, c.vehicleId) + ' · unit # = ' + c.unit;
         break;
 
+      case 'HISTORY': {
+        var hc2 = clientById(state, c.clientId);
+        out.line = 'HISTORY · ' + (hc2 ? hc2.name : '') + ' · ' + c.fillDate + ' · ' + p.code + ' ' + gal(c.gallons);
+        out.warnings.push('Past fill-up: shows in History only. Wagon tanks, Stock Control and sales are unchanged.');
+        c.note = 'Past fill-up ' + c.fillDate;
+        break;
+      }
+
       case 'FUEL_UP': {
         c.vehicleId = c.vehicleId || myWagon(state);
         out.line = 'FUEL UP · ' + vehicleLabel(state, c.vehicleId) + ' · ' + gal(c.gallons);
@@ -698,6 +737,11 @@ var GB = (function () {
     var t;
     switch (cmd.type) {
       case 'TIME_IN': state.clockedIn = true; break;
+      case 'HISTORY': {
+        var hcl2 = clientById(state, cmd.clientId);
+        if (hcl2) (hcl2.fills = hcl2.fills || []).push({ ts: cmd.fillDate + 'T12:00:00', productId: cmd.productId, gallons: cmd.gallons, past: true });
+        break;
+      }
       case 'TIME_OUT': state.clockedIn = false; break;
       case 'MILES': {
         state.milesToday = state.milesToday || {};

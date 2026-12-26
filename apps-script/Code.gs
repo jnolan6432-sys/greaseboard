@@ -556,6 +556,10 @@ function buildState() {
         var ct = ctanks.filter(function (x) { return x.id === r[EV.ctank]; })[0];
         if (ct) ct.lastGal = Number(r[EV.gal]) || ct.lastGal;
       }
+      if (t === 'HISTORY' && r[EV.client]) {
+        var hh = clients.filter(function (x) { return x.id === r[EV.client]; })[0], hm = String(r[EV.note]).match(/(\d{4}-\d{2}-\d{2})/);
+        if (hh && hm) (hh.fills = hh.fills || []).push({ id: r[EV.id], ts: hm[1] + 'T12:00:00', productId: r[EV.product], gallons: Number(r[EV.gal]) || 0, past: true });
+      }
       // fill-up history for the client card (newest first on the phone)
       if (t === 'SALE' && r[EV.client] && r[EV.ts] instanceof Date) {
         var hc = clients.filter(function (x) { return x.id === r[EV.client]; })[0];

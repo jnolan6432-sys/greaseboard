@@ -656,7 +656,7 @@
     });
     h += '</div>';
     var hist = fillHistory(c);
-    h += '<div class="card" style="margin-top:12px"><div class="chead"><h3>History</h3></div>' + (hist || '<div class="empty">None yet.</div>') + '</div>';
+    h += '<div class="card" style="margin-top:12px"><div class="chead"><h3>History</h3>' + add(c.name + ' history: ') + '</div>' + (hist || '<div class="empty">None yet.</div>') + '</div>';
     h += '<button type="button" class="delclient' + (delArm === c.id ? ' armed' : '') + '" data-delclient="' + esc(c.id) + '">' +
       (delArm === c.id ? 'Tap again to delete ' + esc(c.name) : 'Delete client') + '</button>';
     return h;
