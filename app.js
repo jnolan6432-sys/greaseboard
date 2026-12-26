@@ -656,7 +656,7 @@
     });
     h += '</div>';
     var hist = fillHistory(c);
-    h += '<div class="card" style="margin-top:12px"><div class="chead"><h3>History</h3>' + add(c.name + ' history: ') + '</div>' + (hist || '<div class="empty">None yet.</div>') + '</div>';
+    h += '<div class="card" style="margin-top:12px"><div class="chead"><h3>History</h3>' + add('SALE | to ' + c.name) + '</div>' + (hist || '<div class="empty">None yet.</div>') + '</div>';
     h += '<button type="button" class="delclient' + (delArm === c.id ? ' armed' : '') + '" data-delclient="' + esc(c.id) + '">' +
       (delArm === c.id ? 'Tap again to delete ' + esc(c.name) : 'Delete client') + '</button>';
     return h;
@@ -720,7 +720,12 @@
   }
   window.addEventListener('resize', function () { show(current(), false, true); });
   function current() { var v = document.querySelector('.view.on'); return v ? v.id : 'terminal'; }
-  function fill(text) { show('terminal'); var i = $('entry'); i.value = text; sizeEntry(); i.focus(); i.setSelectionRange(text.length, text.length); }
+  // "|" in a chip's text marks where the cursor goes ("SALE | to Sky Service")
+  function fill(text) {
+    show('terminal'); var i = $('entry'), at = text.indexOf('|');
+    if (at >= 0) text = text.replace('|', ''); else at = text.length;
+    i.value = text; sizeEntry(); i.focus(); i.setSelectionRange(at, at);
+  }
   function pinHere(clientId) {
     var c = GB.clientById(state, clientId); if (!c) return;
     $('entry').value = '';

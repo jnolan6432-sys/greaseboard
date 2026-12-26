@@ -112,7 +112,7 @@ node test/mockserver.js      # app + fake backend at http://localhost:8765 (URL 
 - Calculator: a second line translates products into their $/gal (`UNL 44` → `4.799 × 44`).
 - `188 fuel up 64.3 gals` or `fuel up 188 64.3 gals` logs fuel put into a vehicle (FUEL_UP row; it doesn't touch the wagon tanks).
 - `<client> address here` (or `pin here`) pins the client where the phone is.
-- `<client> history: 12/20 unl 44` (History + Add) records a past fill-up: it shows on the card only, and leaves tanks, Stock Control and sales alone.
+- A sale with a date in it is a past sale: `SALE unl 44 to sky service 12/20` (also `20 dec`, `dec 20`, `12/20/26`). It goes in the client's History and leaves the wagon tanks and Stock Control alone. Without a date it's a sale now. History's + Add starts `SALE | to <client>` with the cursor after SALE.
 - Every confirmation has an **Add note** chip (`note <client> …`).
 - Client card: fill-up history (newest first), Keep-fill tag only, Add chips in the address / phone / capacity lines.
 - Fuel page: tank gallons to one decimal; **Stock Control** (was Day Log), **BOL**, **Work Log** (opens the sheet).

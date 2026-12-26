@@ -156,7 +156,7 @@ function remapIds(ctx, c) {
 
 // ---------- writes beyond the Events row ----------
 function sideEffects(ctx, c, ts) {
-  var needsClient = ['SALE', 'TANK_ADD', 'CLIENT_ADD'].indexOf(c.type) >= 0 ||
+  var needsClient = ['SALE', 'TANK_ADD', 'CLIENT_ADD', 'HISTORY'].indexOf(c.type) >= 0 ||
     (['NOTE', 'TANK_STATUS', 'TANK_CAPACITY'].indexOf(c.type) >= 0 && c.clientName);
   if (needsClient && !c.clientId && c.clientName) c.clientId = createClient(ctx, c.clientName);
   if (ctx.pendingMap) { ctx.idMap[ctx.pendingMap] = c.clientId; ctx.pendingMap = null; }

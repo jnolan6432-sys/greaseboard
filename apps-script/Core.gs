@@ -182,7 +182,23 @@ var GB = (function () {
   // ---------- parse: text -> command ----------
   // Words after a sale's client that aren't part of the name ("to sky service. ds pump", "cs hose")
   var SKIP = { pump: 1, hose: 1, 'for': 1, at: 1 };
+  // A sale with a date in it is a past sale (Chief, 2026-12-26): "sale unl 44 to sky service 12/20".
+  // Anything without a date is a sale now. Past sales go to the client's History only for now:
+  // no wagon tanks, no Stock Control (open question for Chief).
+  var DATE_RE = /(?:^|\s)(?:on\s+)?(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?![\d.]|\s*gal))(?=\s|$|,)/i;
   function parse(text, state) {
+    var dm = String(text || '').match(DATE_RE);
+    if (dm) {
+      var dt = dm[1].replace(/\./g, ''), mm2 = dt.match(/^([a-z]+)\s+(\d+)$/i);
+      var day = parseDay(mm2 ? mm2[2] + ' ' + mm2[1] : dt, state && state.now);
+      var sp = day ? parseNow(String(text).replace(dm[0], ' '), state) : null;
+      if (sp && sp.type === 'SALE')
+        return { type: 'HISTORY', clientId: sp.clientId, clientName: sp.clientName, productId: sp.productId, gallons: sp.gallons,
+                 amount: sp.amount, ppgCustom: sp.ppgCustom, fillDate: day };
+    }
+    return parseNow(text, state);
+  }
+  function parseNow(text, state) {
     var raw = String(text || '').trim();
     var s = raw.toLowerCase().replace(/\s+/g, ' ').trim();
     var m;
@@ -322,7 +338,7 @@ var GB = (function () {
     }
 
     // SALE or LOAD: [hose] <gallons> <product> to <client | tN> [$amount] [tN]
-    var hose = null, body = s;
+    var hose = null, body = s.replace(/^((?:ds|cs|dh|ch)\s+)?sale\s+(?=[\d.])/, '$1');
     if ((m = body.match(/^(ds|cs|dh|ch)\s+(.+)$/))) { hose = HOSES[m[1]]; body = m[2]; }
     if ((m = body.match(/^([\d.,]+)\s*(?:gal(?:lons?|s)?\s+)?(\S+)\s+(?:to|into|in)\s+(.+)$/))) {
       var gp = product(state, m[2]);
@@ -702,10 +718,16 @@ var GB = (function () {
         break;
 
       case 'HISTORY': {
-        var hc2 = clientById(state, c.clientId);
-        out.line = 'HISTORY · ' + (hc2 ? hc2.name : '') + ' · ' + c.fillDate + ' · ' + p.code + ' ' + gal(c.gallons);
-        out.warnings.push('Past fill-up: shows in History only. Wagon tanks, Stock Control and sales are unchanged.');
-        c.note = 'Past fill-up ' + c.fillDate;
+        if (!c.clientId && c.clientName) { var hx = clientByName(state, c.clientName); if (hx) c.clientId = hx.id; else out.isNewClient = true; }
+        var hc2 = c.clientId ? clientById(state, c.clientId) : null, hname = hc2 ? hc2.name : (c.clientName || '?');
+        var hppg = c.ppgCustom != null ? c.ppgCustom : tierPrice(state, c.productId, c.gallons);
+        if (hppg != null) c.ppg = hppg;
+        if (c.amount == null && hppg != null) { c.amount = saleTotal(hppg, c.gallons); out.warnings.push('No amount given. Used today\'s price sheet: ' + money(c.amount) + '.'); }
+        out.line = 'PAST SALE · ' + hname + ' · ' + p.code + (hppg != null ? ' @ ' + ppgText(hppg) : '') + ' · ' + gal(c.gallons) +
+          (c.amount != null ? ' · ' + money(c.amount) : '') + ' · ' + c.fillDate;
+        out.warnings.push('Dated, so it\'s a past sale: it goes in History. Wagon tanks and Stock Control are unchanged.');
+        if (out.isNewClient) out.warnings.push('New client: ' + hname + '.');
+        c.note = 'Past sale ' + c.fillDate;
         break;
       }
 
@@ -738,6 +760,7 @@ var GB = (function () {
     switch (cmd.type) {
       case 'TIME_IN': state.clockedIn = true; break;
       case 'HISTORY': {
+        if (!cmd.clientId && cmd.clientName) ensureClient(state, cmd);
         var hcl2 = clientById(state, cmd.clientId);
         if (hcl2) (hcl2.fills = hcl2.fills || []).push({ ts: cmd.fillDate + 'T12:00:00', productId: cmd.productId, gallons: cmd.gallons, past: true });
         break;
