@@ -158,7 +158,8 @@ assert.equal(GB.navTarget(john), '84MXVJ89+J2', 'navigate goes to the plus code,
 assert.equal(john.address, '38225 merrill rd, brothers oregon');
 assert.equal(run('john smith pin 84MXVJ89+J2').cmd.field, 'plusCode');
 assert.equal(GB.navTarget({ plusCode: 'VJ89+J2', address: '1 Main St, Brothers' }), 'VJ89+J2 Brothers');
-assert.equal(GB.navTarget({ address: '1 Main St', lat: 44, lng: -121 }), '44,-121');
+assert.equal(GB.navTarget({ address: '1 Main St', lat: 44, lng: -121 }), '1 Main St', 'address beats a pin (Chief, 2026-12-26)');
+assert.equal(GB.navTarget({ lat: 44, lng: -121 }), '44,-121', 'a pin when there is nothing else');
 run('ds 5 unl to john smith $25'); 
 assert.equal(john.lat < 44, true, 'a sale GPS pin does not replace a plus code');
 var jt = state.ctanks.filter(function (t) { return t.clientId === john.id; })[0];
