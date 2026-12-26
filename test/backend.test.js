@@ -53,7 +53,7 @@ var sheets = {
 var props = { PIN: '4321' };
 var sandbox = {
   console: console,
-  SpreadsheetApp: { getActive: function () { return { getSheetByName: function (n) { return sheets[n]; }, getSpreadsheetTimeZone: function () { return 'America/Los_Angeles'; } }; }, flush: function () {} },
+  SpreadsheetApp: { getActive: function () { return { getSheetByName: function (n) { return sheets[n]; }, getSpreadsheetTimeZone: function () { return 'America/Los_Angeles'; }, getUrl: function () { return 'https://docs.google.com/spreadsheets/d/TEST/edit'; } }; }, flush: function () {} },
   Utilities: { formatDate: function (d) { return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); } },
   PropertiesService: { getScriptProperties: function () { return { getProperty: function (k) { return props[k] || null; }, setProperty: function (k, v) { props[k] = v; }, deleteProperty: function (k) { delete props[k]; } }; } },
   Maps: { newGeocoder: function () { return { setRegion: function () { return this; }, geocode: function () { return { results: [{ geometry: { location: { lat: 44.5, lng: -121.2 } } }] }; } }; } },
@@ -218,5 +218,15 @@ assert.equal(sheets['Events'].data.filter(function (x) { return x[0] === 'Eddd';
 
 // 7. Wrong PIN
 assert.equal(JSON.parse(sandbox.doGet({ parameter: { pin: '0000' } }).text).error, 'bad-pin');
+// round 5: fill-up history on clients, sheet link, vehicle fuel-up
+var s5 = JSON.parse(sandbox.doGet({ parameter: { pin: '4321' } }).text).state;
+assert.ok(/docs\.google\.com/.test(s5.sheetUrl));
+var hay = s5.clients.filter(function (c) { return c.name === 'Haystack'; })[0];
+assert.ok(hay.fills && hay.fills.length >= 1 && hay.fills[0].productId, 'client carries its fill-ups');
+var fu = GB.resolve(GB.parse('188 fuel up 64.3 gals', s5), s5);
+out = post({ entries: [{ id: 'Efu1', ts: '2026-12-26T16:00:00Z', raw: '188 fuel up 64.3 gals', cmd: fu.cmd }] });
+assert.equal(out.results[0].status, 'ok');
+var fr = sheets['Events'].data.filter(function (r) { return r[0] === 'Efu1'; })[0];
+assert.equal(fr[2], 'FUEL_UP'); assert.equal(fr[8], 64.3); assert.equal(fr[11], '', 'no wagon tank');
 console.log('\nBackend checks passed. Events written:');
 sheets['Events'].data.slice(1).forEach(function (r) { console.log('  ' + [r[0], r[2], r[4], r[6], r[8], r[11], r[12], r[15], r[17]].join(' | ')); });

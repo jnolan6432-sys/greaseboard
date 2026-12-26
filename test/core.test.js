@@ -53,7 +53,7 @@ var s1 = run('Cs 100 hf2 to haystack $678.90');
 assert.equal(s1.cmd.tank, 'T3', 'HF2 comes from DD, only T3 holds DD');
 assert.ok(s1.isNewClient);
 assert.ok(s1.warnings.some(function (w) { return /Price sheet says \$605.90/.test(w); }));
-assert.equal(s1.chips.length, 3, 'address, phone, tank capacity chips for a new client (no tank status: will-call by default)');
+assert.equal(s1.chips.length, 4, 'address, phone, tank capacity chips for a new client (no tank status: will-call by default)');
 assert.ok(!s1.chips.some(function (c) { return /status/.test(c.label); }));
 run('Cs 267 or to haystack $1232.12');
 assert.equal(state.wagon.tanks.T3.gal, 133);
@@ -137,7 +137,7 @@ var hb = run('cs 20 k to haystack t1');
 assert.equal(state.wagon.tanks.T1.gal, t1 - 20); assert.equal(state.wagon.hoses.CS, 'F02');
 // new client
 var nc = run('new client Palmer - Shop');
-assert.equal(nc.cmd.type, 'CLIENT_ADD'); assert.ok(nc.isNewClient); assert.equal(nc.chips.length, 2);
+assert.equal(nc.cmd.type, 'CLIENT_ADD'); assert.ok(nc.isNewClient); assert.equal(nc.chips.length, 3);
 assert.ok(GB.clientByName(state, 'palmer - shop'));
 assert.equal(run('new client palmer - shop').line, 'Palmer - Shop · already on file');
 run('cs holds 12'); assert.equal(GB.hoseVol(state, 'CS'), 12);
@@ -147,7 +147,7 @@ assert.equal(GB.cityOf('2969 sw ford ln, culver'), 'Culver'); assert.equal(GB.ci
 var jn = run('new client John Smith 38225 merrill rd, brothers oregon. phone 541-306-9359. charge to big foot rentals');
 assert.equal(jn.cmd.clientName, 'John Smith'); assert.equal(jn.cmd.address, '38225 merrill rd, brothers oregon');
 assert.equal(jn.cmd.phone, '541-306-9359'); assert.deepEqual(jn.cmd.notes, ['Billing: big foot rentals']);
-assert.equal(jn.chips.length, 0); assert.ok(jn.openClient);
+assert.equal(jn.chips.length, 1); assert.ok(jn.openClient);
 var john = GB.clientByName(state, 'john smith'); assert.equal(john.address, '38225 merrill rd, brothers oregon');
 var ml = run('new client Rocky Road\n1300 eureka st\ngate 4411');
 assert.equal(ml.cmd.clientName, 'Rocky Road'); assert.equal(ml.cmd.address, '1300 eureka st'); assert.deepEqual(ml.cmd.notes, ['Gate code: 4411']);
@@ -216,6 +216,23 @@ assert.equal(GB.parse('sale or 106.63 gal $500 to haystack cs', state).hose, 'CS
 assert.ok(GB.parse('sale or 106.63 gal $500 to haystack', state).clientId);
 var dc = run('delete client palmer - shop'); assert.equal(dc.cmd.type, 'CLIENT_DELETE');
 assert.ok(!GB.clientByName(state, 'palmer - shop'), 'gone from the phone');
+
+// round 5: "sky service. ds pump", hose before SALE, $/gal in the line, address here, fuel up, note chip
+var sk = GB.parse('SALE UNL 44 gal $211.16 to haystack. ds pump', state);
+assert.equal(sk.hose, 'DS'); assert.ok(sk.clientId, '". ds pump" is not part of the name');
+var sk2 = GB.parse('cs SALE OR 245.6 gal $1151.62 to haystack', state);
+assert.equal(sk2.type, 'SALE'); assert.equal(sk2.hose, 'CS'); assert.equal(sk2.gallons, 245.6);
+var skr = GB.resolve(GB.parse('cs SALE UNL 44 gal $235.36 to haystack t2', state), state);
+assert.ok(/^SALE · Haystack · UNL @ 5\.349 · 44 gal · \$235\.36/.test(skr.line), skr.line);
+assert.equal(skr.chips[skr.chips.length - 1].label, 'Add note');
+assert.equal(skr.chips[skr.chips.length - 1].fill, 'note Haystack ');
+assert.equal(GB.parse('haystack address here', state).type, 'CLIENT_PIN');
+assert.equal(GB.parse('haystack pin here', state).type, 'CLIENT_PIN');
+var fu1 = GB.parse('188 fuel up 64.3gals', state), fu2 = GB.parse('fuel up 188 64.3 gals', state);
+assert.equal(fu1.type, 'FUEL_UP'); assert.equal(fu1.vehicleId, 'V01'); assert.equal(fu1.gallons, 64.3);
+assert.deepEqual(fu2, fu1);
+assert.ok(/^FUEL UP · .*64\.3 gal/.test(GB.resolve(fu1, state).line));
+assert.equal(GB.navTarget({ plusCode: 'XJHQ+J6W', address: '60005 Cinder Butte Rd, #1' }).indexOf('#'), -1, 'no "#1" after the plus code');
 
 console.log('\nThings the phone hands to Claude:');
 ['dropped 2 cases def at the shop', 'Hank called, wants a fill on the red tank next week'].forEach(function (t) {

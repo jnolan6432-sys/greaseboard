@@ -44,4 +44,11 @@ assert.equal(C.command(ev('UNL 200 @ 5.10'), state), 'SALE UNL 200 gal $1020.00 
 assert.equal(ev('500 ÷ UNL @ 5.10').text, '98.04');
 assert.equal(C.command(ev('500 ÷ UNL @ 5.10'), state), 'SALE UNL 98.04 gal $500.00 @5.1');
 assert.ok(ev('200 @ 5.10').error, '@ needs a product');
+// translation line: products shown as the $/gal used
+assert.equal(C.translate(T('UNL 44'), state), '4.799 × 44');
+assert.equal(C.translate(T('UNL 44 +'), state), '4.799 × 44 +');
+assert.equal(C.translate(T('500 ÷ OR'), state), '500 ÷ 4.689');
+assert.equal(C.translate(T('UNL 200 @ 5.10'), state), '5.10 × 200');
+assert.equal(C.translate(T('UNL'), state), '');
+assert.equal(C.translate(T('7 × 8'), state), '');
 console.log('Calculator checks passed.');

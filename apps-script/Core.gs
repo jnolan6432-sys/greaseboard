@@ -102,10 +102,12 @@ var GB = (function () {
     var parts = String(address || '').split(',').map(function (x) { return x.trim(); }).filter(String);
     for (var i = parts.length - 1; i >= 1; i--) {
       var c = parts[i].replace(/\b(or|oregon)\b\.?/i, '').replace(/\d{5}(-\d{4})?/, '').trim();
-      if (c && !/^usa?$/i.test(c)) return titleCase(c.toLowerCase());
+      // a town is letters only: "#1", "Suite 4" or "Unit B2" is not (MW Civil: "60005 Cinder Butte Rd, #1")
+      if (c && !/^usa?$/i.test(c) && /^[a-z][a-z .'-]*$/i.test(c) && !/^(suite|ste|unit|apt|bldg|po box)\b/i.test(c)) return titleCase(c.toLowerCase());
     }
     return '';
   }
+  function ppgText(p) { var t = Number(p).toFixed(3); return /0$/.test(t) ? t.slice(0, -1) : t; }
   function titleCase(s) { return String(s).replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }); }
 
   // ---------- lookups ----------
@@ -178,6 +180,8 @@ var GB = (function () {
   }
 
   // ---------- parse: text -> command ----------
+  // Words after a sale's client that aren't part of the name ("to sky service. ds pump", "cs hose")
+  var SKIP = { pump: 1, hose: 1, 'for': 1, at: 1 };
   function parse(text, state) {
     var raw = String(text || '').trim();
     var s = raw.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -185,6 +189,12 @@ var GB = (function () {
     if (!s) return null;
 
     if ((m = s.match(/^clock(?:\s+(in|out))?$/))) return { type: 'CLOCK', dir: m[1] || null };
+
+    // Vehicle fuel use (not a load): "188 fuel up 64.3 gals", "fuel up 188 64.3 gals"
+    if ((m = s.match(/^(?:(\S+(?: ton)?)\s+)?fuel(?:ed|ing)?\s*up\s+(?:(\S+(?: ton)?)\s+)?([\d,]*\.?\d+)\s*(?:gal\w*)?$/))) {
+      var fu = m[1] || m[2], fv = fu ? vehicle(state, fu) : null;
+      if (!fu || fv) return { type: 'FUEL_UP', vehicleId: fv ? fv.id : null, gallons: num(m[3]) };
+    }
 
     if (/\b(?:mileage|miles|odometer|odo)\b/.test(s)) {
       var kind = null, ms = s.replace(/\b(start(?:ing)?|begin(?:ning)?|end(?:ing)?|finish)\b/g, function (w) {
@@ -247,7 +257,8 @@ var GB = (function () {
       var acp = clientPrefix(state, aw.slice(0, -1));
       return { type: 'TANK_ADD', clientId: acp ? acp.client.id : null, clientName: acp ? null : titleCase(aw.slice(0, -1).join(' ')), productId: ap.id };
     }
-    if ((m = s.match(/^(.+?)\s+pin(?:\s+here)?$/))) {
+    // "<client> pin here" or "<client> address here": pin the client where the phone is
+    if ((m = s.match(/^(.+?)\s+(?:pin(?:\s+here)?|(?:address|location)\s*:?\s*(?:is\s+)?(?:right\s+)?here)$/))) {
       var pc = clientByName(state, m[1]);
       if (pc) return { type: 'CLIENT_PIN', clientId: pc.id };
     }
@@ -272,19 +283,21 @@ var GB = (function () {
     }
 
     // From the calculator: "sale unl 200 gal $951.80 [to haystack] [cs]"
-    if ((m = s.match(/^sale\s+(\S+)\s+([\d.,]+)\s*(?:gal\w*)?(.*)$/))) {
-      var cp0 = product(state, m[1]);
+    if ((m = s.match(/^(?:(ds|cs|dh|ch)\s+)?sale\s+(\S+)\s+([\d.,]+)\s*(?:gal\w*)?(.*)$/))) {
+      var cp0 = product(state, m[2]);
       if (cp0) {
-        var rest0 = m[3].replace(/,/g, ' ').trim().split(/\s+/).filter(String), amt0 = null, h0 = null, t0 = null, ppc0 = null, nm0 = [];
+        var rest0 = m[4].replace(/,/g, ' ').trim().split(/\s+/).filter(String), amt0 = null, h0 = m[1] ? HOSES[m[1]] : null, t0 = null, ppc0 = null, nm0 = [];
         rest0.forEach(function (w) {
+          if (!/^\$/.test(w) && !/^@/.test(w)) w = w.replace(/[.;:!?]+$/, '');
+          if (!w || SKIP[w]) return;
           if (/^\$[\d,]*\.?\d+$/.test(w)) amt0 = num(w);
           else if (/^@\$?[\d.]+$/.test(w)) ppc0 = num(w.slice(1));
-          else if (HOSES[w]) h0 = HOSES[w];
+          else if (HOSES[w]) { if (!h0) h0 = HOSES[w]; }
           else if (/^t[123]$/.test(w)) t0 = w.toUpperCase();
           else if (w !== 'to' && w !== 'for' && w !== 'at') nm0.push(w);
         });
         var cl0 = nm0.length ? clientByName(state, nm0.join(' ')) : null;
-        return { type: 'SALE', hose: h0, gallons: num(m[2]), productId: cp0.id, amount: amt0, tank: t0, ppgCustom: ppc0,
+        return { type: 'SALE', hose: h0, gallons: num(m[3]), productId: cp0.id, amount: amt0, tank: t0, ppgCustom: ppc0,
                  clientId: cl0 ? cl0.id : null, clientName: cl0 || !nm0.length ? null : titleCase(nm0.join(' ')) };
       }
     }
@@ -302,6 +315,8 @@ var GB = (function () {
         var words = target.replace(/@\s+/g, '@').replace(/,/g, ' ').trim().split(/\s+/);
         for (var wi = 0; wi < words.length; wi++) {
           var w = words[wi];
+          if (!/^\$/.test(w) && !/^@/.test(w)) w = w.replace(/[.;:!?]+$/, '');
+          if (!w || SKIP[w]) continue;
           if (/^@\$?[\d.]+$/.test(w)) ppgCustom = num(w.slice(1));
           else if (/^\$[\d,]+(\.\d+)?$/.test(w) || /^[\d,]*\.\d{2}$/.test(w)) amount = num(w);
           else if (/^t[123]$/.test(w)) tank = w.toUpperCase();
@@ -496,8 +511,9 @@ var GB = (function () {
         if ((c.amount == null || c.amountFromSheet) && ppg != null) { c.amount = saleTotal(ppg, c.gallons); c.amountFromSheet = true; }
         var st = c.tank ? tanks[c.tank] : null;
         var left = st ? st.gal - c.gallons : null;
-        out.line = 'SALE · ' + cname + ' · ' + p.code + ' · ' + gal(c.gallons) + (c.amount != null ? ' · ' + money(c.amount) : '') +
-          (c.customPrice ? ' @ $' + ppg.toFixed(3) + ' custom' : '') +
+        // $/gal always shown, for the customer's receipt: SALE · Sky Service · UNL @ 4.799 · 44 gal · $211.16
+        out.line = 'SALE · ' + cname + ' · ' + p.code + (ppg != null ? ' @ ' + ppgText(ppg) + (c.customPrice ? ' custom' : '') : '') +
+          ' · ' + gal(c.gallons) + (c.amount != null ? ' · ' + money(c.amount) : '') +
           (c.tank ? ' · ' + c.tank + ' → ' + gal(left) + ' left' : '') + (c.hose ? ' · ' + c.hose : '');
         if (out.isNewClient) out.warnings.push('New client: ' + cname + '.');
         if (c.amountFromSheet) out.warnings.push('No amount given. Used ' + (c.customPrice ? 'the custom price' : 'the price sheet') + ': ' + money(c.amount) + '.');
@@ -654,12 +670,24 @@ var GB = (function () {
         out.line = vehicleLabel(state, c.vehicleId) + ' · unit # = ' + c.unit;
         break;
 
+      case 'FUEL_UP': {
+        c.vehicleId = c.vehicleId || myWagon(state);
+        out.line = 'FUEL UP · ' + vehicleLabel(state, c.vehicleId) + ' · ' + gal(c.gallons);
+        c.note = 'Vehicle fuel (not cargo)';
+        break;
+      }
+
       case 'WORK':
         out.line = ['WORK', vehicleLabel(state, c.vehicleId), c.action + ' ' + c.what + ' at ' + c.place].join(' · ');
         c.note = c.action + ' ' + c.what + ' at ' + c.place;
         if (c.clientId) out.chips = chipsForClient(state, c.clientId);
         if (c.vehicleId) out.chips = out.chips.concat(chipsForVehicle(state, c.vehicleId));
         break;
+    }
+    // every entry offers a note: about the client when there is one, else a plain note
+    if (out.line && !out.ask) {
+      var nC0 = c.clientId ? clientById(state, c.clientId) : null, nn = nC0 ? nC0.name : (c.clientName || '');
+      out.chips = (out.chips || []).concat([{ label: 'Add note', fill: 'note ' + (nn ? nn + ' ' : '') }]);
     }
     return out;
   }
@@ -689,6 +717,7 @@ var GB = (function () {
         var scl = clientById(state, cmd.clientId);
         if (scl) {
           scl.lastDelivery = ts || new Date().toISOString();
+          (scl.fills = scl.fills || []).push({ ts: scl.lastDelivery, productId: cmd.productId, gallons: cmd.gallons });
           if (cmd.lat != null && scl.pinSrc !== 'gps' && scl.pinSrc !== 'plus') { scl.lat = cmd.lat; scl.lng = cmd.lng; scl.pinSrc = 'gps'; }
         }
         break;

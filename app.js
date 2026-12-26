@@ -51,6 +51,7 @@
       LS.set('here', here);
     }, function () {}, { enableHighAccuracy: true, maximumAge: 60000, timeout: 15000 });
   }
+  var pinWait = false;
   function freshHere() { return here && Date.now() - here.ts < 5 * 60000 && here.acc < 150 ? here : null; }
   function bubble(id) { for (var i = thread.length - 1; i >= 0; i--) if (thread[i].id === id && thread[i].kind === 'sys') return thread[i]; return null; }
   function meBubble(id) { for (var i = thread.length - 1; i >= 0; i--) if (thread[i].id === id && thread[i].kind === 'me') return thread[i]; return null; }
@@ -75,9 +76,19 @@
     }
   }
 
-  function send(text) {
+  function send(text, noLoc) {
     text = text.trim();
     if (!text || locked()) return;
+    var pre = GB.parse(text, state);
+    if (pre && pre.type === 'CLIENT_PIN' && !noLoc && !freshHere() && navigator.geolocation && !pinWait) {
+      // "<client> address here": find the phone first, then log it
+      pinWait = true;
+      navigator.geolocation.getCurrentPosition(function (p) {
+        here = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: p.coords.accuracy, ts: Date.now() };
+        pinWait = false; LS.set('here', here); send(text, true);
+      }, function () { pinWait = false; send(text, true); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+      return;
+    }
     var id = newId(), ts = new Date().toISOString();
     thread.push({ kind: 'me', id: id, text: text, ts: ts });
     var cmd = GB.parse(text, state);
@@ -153,7 +164,7 @@
   }
 
   // The sheet's code has to be re-deployed after some app updates. Until it is, say so plainly.
-  var NEED_BACKEND = '2026-12-24', backendOld = LS.get('backendOld', false);
+  var NEED_BACKEND = '2026-12-26', backendOld = LS.get('backendOld', false);
   function noteBackend(out) { backendOld = !out.backend || out.backend < NEED_BACKEND; LS.set('backendOld', backendOld); }
   function flush() {
     setPill();
@@ -305,7 +316,7 @@
     keys.forEach(function (k) {
       var t = w.tanks[k], f = (state.fuels || {})[t.fuelId] || {}, pct = t.cap ? Math.max(0, Math.min(100, t.gal / t.cap * 100)) : 0;
       h.push('<div class="tank"><div class="trow"><b>' + esc(k) + '</b>' + fuelTag(t.fuelId) +
-        '<span class="tgal">' + Math.round(t.gal) + '<small>/' + (t.cap || '?') + '</small></span></div>' +
+        '<span class="tgal">' + (Math.round(t.gal * 10) / 10).toFixed(1) + '<small>/' + (t.cap || '?') + '</small></span></div>' +
         '<div class="bar"><i class="' + esc(f.cls || '') + '" style="width:' + pct.toFixed(0) + '%"></i></div></div>');
     });
     h.push('</div>' + hoseBox('CS') + '</div></div>');
@@ -325,7 +336,8 @@
     var mt = (state.milesToday || {})[w.vehicleId];
     h.push('<div class="today">' + (state.clockedIn ? 'Clocked in' : 'Clocked out') + ' · ' + (mt ? mt.count : 0) + ' mileage reading' + ((mt ? mt.count : 0) === 1 ? '' : 's') +
       ' · Synced ' + (lastSync ? hhmm(lastSync) : 'never') + '</div>');
-    h.push('<div class="fuelbtns"><button type="button" class="daylogbtn" data-daylog="1">Day Log</button><button type="button" class="daylogbtn" data-bol="1">BOL</button></div>');
+    h.push('<div class="fuelbtns"><button type="button" class="daylogbtn" data-daylog="1">Stock Control</button><button type="button" class="daylogbtn" data-bol="1">BOL</button>' +
+      (state.sheetUrl ? '<a class="daylogbtn" href="' + esc(state.sheetUrl) + '" target="_blank" rel="noopener">Work Log</a>' : '') + '</div>');
     $('stateBody').innerHTML = h.join('');
     if (!$('dayLog').hidden) renderDayLog();
   }
@@ -359,6 +371,8 @@
   function renderCalc() {
     var expr = GBCalc.display(calcToks, state);
     $('calcExpr').innerHTML = esc(expr || '0') + (calcRes && !calcRes.error ? ' <b>= ' + esc(calcRes.text) + '</b>' : '');
+    $('calcTrans').textContent = GBCalc.translate(calcToks, state, { divTie: 'more' });
+    $('calcTrans').scrollLeft = $('calcTrans').scrollWidth;
     $('calcMsg').textContent = calcRes ? (calcRes.error || calcRes.tieNote || '') : '';
     $('calcMsg').className = 'cmsg' + (calcRes && calcRes.error ? ' err' : '');
     LS.set('calcToks', calcToks);
@@ -461,9 +475,9 @@
     var d = logs[i], nav = '';
     if (i > 0) nav += '<button type="button" class="chip" data-daylog="' + esc(logs[i - 1].day) + '">‹ ' + esc(dayLabel(logs[i - 1].day)) + '</button>';
     if (i >= 0 && i < logs.length - 1) nav += '<button type="button" class="chip" data-daylog="' + esc(logs[i + 1].day) + '">' + esc(dayLabel(logs[i + 1].day)) + ' ›</button>';
-    var h = '<div class="dlhead"><h2>Day Log' + (d ? ' · ' + esc(dayLabel(d.day)) : '') + '</h2><button type="button" id="dayLogClose" class="x" aria-label="Close">✕</button></div>';
+    var h = '<div class="dlhead"><h2>Stock Control' + (d ? ' · ' + esc(dayLabel(d.day)) : '') + '</h2><button type="button" id="dayLogClose" class="x" aria-label="Close">✕</button></div>';
     if (nav) h += '<div class="daynav">' + nav + '</div>';
-    if (!d) { $('dayLogBody').innerHTML = h + '<div class="empty">Connect to your sheet to see the day log.</div>'; return; }
+    if (!d) { $('dayLogBody').innerHTML = h + '<div class="empty">Connect to your sheet to see stock control.</div>'; return; }
     var F = d.fuels;
     function cell(v, blankZero) { if (v == null || (blankZero && !v)) return ''; return String(Math.round(v * 10) / 10); }
     function row(label, o, cls, blankZero) {
@@ -596,32 +610,54 @@
     $('clientList').innerHTML = lh.join('');
   }
 
+  // Fill-up dates: "21 Dec." this year, "21 Dec. 25" an earlier year, weekday added for this week and last week.
+  var WD = ['Sun.', 'Mon.', 'Tues.', 'Wed.', 'Thurs.', 'Fri.', 'Sat.'];
+  var MO = ['Jan.', 'Feb.', 'Mar.', 'Apr.', 'May', 'June', 'July', 'Aug.', 'Sept.', 'Oct.', 'Nov.', 'Dec.'];
+  function fillDate(ts, now) {
+    var d = new Date(ts), n = now ? new Date(now) : new Date();
+    var mon = new Date(n.getFullYear(), n.getMonth(), n.getDate() - ((n.getDay() + 6) % 7) - 7);   // Monday of last week
+    var out = d.getDate() + ' ' + MO[d.getMonth()];
+    if (d.getFullYear() !== n.getFullYear()) out += ' ' + String(d.getFullYear()).slice(-2);
+    if (d >= mon) out = WD[d.getDay()] + ' ' + out;
+    return out;
+  }
+  function fillHistory(c) {
+    var days = {}, order = [];
+    (c.fills || []).slice().sort(function (a, b) { return String(b.ts).localeCompare(String(a.ts)); }).forEach(function (f) {
+      var k = dayKey(f.ts);
+      if (!days[k]) { days[k] = { ts: f.ts, items: [] }; order.push(k); }
+      var p = GB.productById(state, f.productId) || { code: f.productId };
+      days[k].items.push('<b>' + esc(p.code) + '</b> ' + esc(String(Math.round(f.gallons * 10) / 10)));
+    });
+    return order.map(function (k) {
+      return '<div class="kv"><span>' + esc(fillDate(days[k].ts)) + '</span><span>' + days[k].items.join(' · ') + '</span></div>';
+    }).join('');
+  }
+
   function clientCard(c) {
     var h = '<button type="button" class="back" data-back="1">‹ Itinerary</button><h2 class="cname">' + esc(c.name) + '</h2>';
     var dest = GB.navTarget(c);
     var maps = dest ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest) : '#';
     var tel = c.phone ? 'tel:' + c.phone.replace(/[^\d+]/g, '') : '#';
-    h += '<div class="btns"><a href="' + esc(tel) + '" class="' + (c.phone ? '' : 'dis') + '">Call</a><a href="' + esc(maps) + '" target="_blank" rel="noopener" class="' + (dest ? '' : 'dis') + '">Navigate</a>' +
-      '<button type="button" data-pin="' + esc(c.id) + '">📍 Pin here</button></div>';
-    h += '<div class="card"><div class="kv"><span>Address</span><span>' + esc(c.address || '—') + '</span></div>' +
-      '<div class="kv"><span>Phone</span><span>' + esc(c.phone || '—') + '</span></div>' +
-      '<div class="kv"><span>Plus code</span><span>' + (c.plusCode ? esc(c.plusCode) : '<button type="button" class="chip" data-fill="' + esc(c.name + ' plus code: ') + '">+ Add</button>') + '</span></div>' +
+    function add(fillText) { return '<button type="button" class="chip" data-fill="' + esc(fillText) + '">+ Add</button>'; }
+    h += '<div class="btns"><a href="' + esc(tel) + '" class="' + (c.phone ? '' : 'dis') + '">Call</a><a href="' + esc(maps) + '" target="_blank" rel="noopener" class="' + (dest ? '' : 'dis') + '">Navigate</a></div>';
+    h += '<div class="card"><div class="kv"><span>Address</span><span>' + (c.address ? esc(c.address) : add(c.name + ' address: ')) + '</span></div>' +
+      '<div class="kv"><span>Phone</span><span>' + (c.phone ? esc(c.phone) : add(c.name + ' phone: ')) + '</span></div>' +
+      '<div class="kv"><span>Plus code</span><span>' + (c.plusCode ? esc(c.plusCode) : add(c.name + ' plus code: ')) + '</span></div>' +
       '<div class="kv"><span>Navigate to</span><span>' + (c.plusCode ? 'Plus code' : c.lat == null ? (c.address ? 'Address' : '—') : c.pinSrc === 'gps' ? 'Pin from a delivery' : 'Address') + '</span></div>' +
-      (c.notes ? '<div class="kv"><span>Notes</span><span>' + esc(c.notes) + '</span></div>' : '') +
-      (c.lastDelivery ? '<div class="kv"><span>Last delivery</span><span>' + esc(dayOf(c.lastDelivery)) + '</span></div>' : '') + '</div>';
+      (c.notes ? '<div class="kv"><span>Notes</span><span>' + esc(c.notes) + '</span></div>' : '') + '</div>';
     var tanks = (state.ctanks || []).filter(function (t) { return t.clientId === c.id; });
     h += '<div class="card" style="margin-top:12px"><h3>Tanks</h3>';
     if (!tanks.length) h += '<div class="empty">No tanks yet.</div>';
     tanks.forEach(function (t) {
       var p = GB.productById(state, t.productId) || { code: t.productId };
       h += '<div class="kv"><span><b style="color:var(--text)">' + esc(p.code) + '</b>' + (t.notes ? ' · ' + esc(t.notes) : '') +
-        (t.capacity ? ' · ' + esc(t.capacity) + ' gal' : '') + (t.lastGal ? ' · last ' + Math.round(t.lastGal) + ' gal' : '') + '</span><span class="badge ' + (t.status === 'Keep-fill' ? 'kf' : 'wc') + '">' +
-        esc(t.status === 'Keep-fill' ? 'Keep-fill' : 'Will-call') + '</span></div>';
+        (t.status === 'Keep-fill' ? ' <span class="badge kf">Keep-fill</span>' : '') + '</span><span>' +
+        (t.capacity ? esc(t.capacity) + ' gal' : '<button type="button" class="chip" data-fill="' + esc(c.name + ' ' + p.code + ' tank capacity: ') + '">+ Capacity</button>') + '</span></div>';
     });
     h += '</div>';
-    var chips = GB.chipsForClient(state, c.id);
-    if (chips.length) h += '<div class="chips" style="margin-top:12px">' + chips.map(function (ch) {
-      return '<button type="button" class="chip" data-fill="' + esc(ch.fill) + '">+ ' + esc(ch.label) + '</button>'; }).join('') + '</div>';
+    var hist = fillHistory(c);
+    h += '<div class="card" style="margin-top:12px"><h3>Fill-ups</h3>' + (hist || '<div class="empty">None yet.</div>') + '</div>';
     h += '<button type="button" class="delclient' + (delArm === c.id ? ' armed' : '') + '" data-delclient="' + esc(c.id) + '">' +
       (delArm === c.id ? 'Tap again to delete ' + esc(c.name) : 'Delete client') + '</button>';
     return h;
@@ -694,7 +730,7 @@
     navigator.geolocation.getCurrentPosition(function (p) {
       here = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: p.coords.accuracy, ts: Date.now() };
       LS.set('here', here); show('terminal'); send(c.name + ' pin here');
-    }, function () { alertLine('Location is off. Allow location for this app, then tap Pin here again.'); },
+    }, function () { alertLine('Location is off. Allow location for this app, then try again.'); },
     { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
   }
   function alertLine(text) {

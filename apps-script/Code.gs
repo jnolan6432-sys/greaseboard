@@ -14,7 +14,7 @@ var NCOL = 19;
 
 // ---------- HTTP ----------
 // The phone checks this to warn when the deployed backend is older than the app.
-var BACKEND_VERSION = '2026-12-24';
+var BACKEND_VERSION = '2026-12-26';
 
 function doGet(e) {
   var p = (e && e.parameter) || {};
@@ -541,7 +541,7 @@ function buildState() {
 
   var state = { products: products, bol: bol, fuels: fuels, prices: prices, tiers: tiers.length ? tiers : [0, 100, 400.001],
     vehicles: vehicles, wagon: wagon, clients: clients, ctanks: ctanks, clockedIn: false, milesToday: {}, pending: [],
-    home: homeLatLng() };
+    home: homeLatLng(), sheetUrl: ss.getUrl() };
   SNAP = state;
 
   var todayKey = Utilities.formatDate(new Date(), tz, 'yyyy-M-d');
@@ -555,6 +555,11 @@ function buildState() {
       if (t === 'SALE' && r[EV.ctank]) {
         var ct = ctanks.filter(function (x) { return x.id === r[EV.ctank]; })[0];
         if (ct) ct.lastGal = Number(r[EV.gal]) || ct.lastGal;
+      }
+      // fill-up history for the client card (newest first on the phone)
+      if (t === 'SALE' && r[EV.client] && r[EV.ts] instanceof Date) {
+        var hc = clients.filter(function (x) { return x.id === r[EV.client]; })[0];
+        if (hc) (hc.fills = hc.fills || []).push({ id: r[EV.id], ts: r[EV.ts].toISOString(), productId: r[EV.product], gallons: Number(r[EV.gal]) || 0 });
       }
       if (t === 'MILES' && r[EV.ts] instanceof Date && Utilities.formatDate(r[EV.ts], tz, 'yyyy-M-d') === todayKey) {
         var m = state.milesToday[r[EV.vehicle]] || { date: todayKey, count: 0 };
@@ -621,6 +626,7 @@ function askClaude(raw, state) {
     '  <client name> <product code> tank status: keep fill|will call   (tanks are will call unless he says keep fill)   |   <client name> <product code> tank capacity: <gallons>',
     '  add tank <client name> <product code>   |   add vehicle <type> [unit #]   |   <vehicle type> unit #: <number>',
     '  <pickup|one-ton|unit #> drop off <what> at <place>   |   <pickup|one-ton|unit #> pick up <what> at <place>   (work with a non-tank-wagon vehicle; nothing else is a work entry)',
+    '  <unit #|vehicle type> fuel up <gallons> gal   (fuel put into a vehicle\'s own tank at a station, not a wagon load)',
     '  price <product code> <t1> <t2> <t3>',
     'If a part of the entry doesn\'t fit one of these forms, leave it out. If nothing fits, reply {"lines": []}. Never use any other form.',
     'Product codes: ' + products,

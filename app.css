@@ -156,7 +156,7 @@ dialog .row .ghost { background: none; color: var(--dim); }
 
 /* View day log button + full-screen day log */
 .daylogbtn { display: block; width: 100%; margin-top: 10px; padding: 11px; border-radius: 12px; border: 1px solid var(--line);
-  background: var(--panel); color: var(--text); font-weight: 600; }
+  background: var(--panel); color: var(--text); font-weight: 600; text-align: center; text-decoration: none; font-size: 15px; }
 .overlay { position: fixed; inset: 0; z-index: 50; background: var(--bg); overflow-y: auto;
   padding: calc(10px + env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom)); }
 .dlhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
@@ -191,7 +191,9 @@ table.dl.miles { width: auto; min-width: 60%; }
 @font-face { font-family: "EB Garamond"; font-weight: 700; src: url(fonts/ebgaramond-bold.ttf); }
 
 /* Calc button + calculator (Android-calculator style) */
-#calcBtn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 0 10px; font-weight: 600; font-size: 14px; }
+/* Calc matches Send in size; yellow lettering balances the yellow Send button */
+.entry #calcBtn, .entry #sendBtn { min-width: 68px; padding: 0 14px; font-size: 15px; font-weight: 800; }
+.entry #calcBtn { background: var(--panel2); color: var(--accent); border: 1px solid var(--accent); }
 .overlay.calc { display: flex; flex-direction: column; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
 .overlay.calc[hidden] { display: none; }
 .calchead { display: flex; justify-content: flex-end; }
@@ -213,3 +215,5 @@ table.dl.miles { width: auto; min-width: 60%; }
 .keys .k.exit { background: #2b313a; color: var(--dim); font-size: 24px; }
 .keys .k.exit { font-size: 18px; }
 .keys .k.at { font-size: 26px; }
+.calcdisp .ctrans { color: var(--muted); font-size: 22px; text-align: right; min-height: 1.3em; white-space: nowrap; overflow-x: auto; }
+.badge.kf { margin-left: 6px; }

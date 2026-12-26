@@ -43,7 +43,7 @@ Delete the rows marked `Example` in the sheet's Events, Clients and Client tanks
 Left to right: **Fuel · Terminal · Itinerary**. Swipe to move between them; the page follows your finger.
 
 - **Terminal:** one day at a time. The keyboard's return key starts a new line; only the orange Send button sends. Lines that each read on their own go in as separate entries; lines that belong together (a new client on one line, the address on the next) go in as one. The chip at the top opens the previous day. It only jumps to the newest entry after you send or answer something.
-- **Fuel:** the wagon's three tanks (cab to rear) with the DS hose on the left and CS on the right, every price tier, and today's clock and mileage. **Day Log** at the bottom opens the company's day log full screen (✕ top right to close): fuel before loading, each load, total to account for, retained, billed, total accounted for, and over / short per fuel, plus mileage start and end. Over / short is 0 when every gallon is accounted for; it only moves when a `set tN to …` reading doesn't match the log, or a hose cycle moves fuel between tanks of different fuels. Loads more than 45 minutes apart count as separate loads.
+- **Fuel:** the wagon's three tanks (cab to rear) with the DS hose on the left and CS on the right, every price tier, and today's clock and mileage. **Stock Control** at the bottom opens the company's day log (stock control sheet) full screen (✕ top right to close): fuel before loading, each load, total to account for, retained, billed, total accounted for, and over / short per fuel, plus mileage start and end. Over / short is 0 when every gallon is accounted for; it only moves when a `set tN to …` reading doesn't match the log, or a hose cycle moves fuel between tanks of different fuels. Loads more than 45 minutes apart count as separate loads.
 - **Itinerary:** the itinerary on top, then the search box and the client list. Tap a client to add a stop, › to open their card. Navigate goes to the client's plus code if there is one, otherwise their map pin, otherwise the address (the address stays on file for receipts). A stop drops off when you log a sale to that client; stops without a sale carry over. Stops are ordered as a counterclockwise loop from the shop (east of US-97 going north, west of it coming back), and you can drag ≡ to change the order.
 
 A delivery through a hose that held another fuel never asks anything: the tank drops by the gallons sold, the hose takes the new fuel, and the confirmation notes that about 10 gal of the old fuel went into the client's tank. If you pumped it back instead, log that first with `cycle`.
@@ -105,3 +105,13 @@ node test/mockserver.js      # app + fake backend at http://localhost:8765 (URL 
 ## BOL
 
 **BOL** on the Fuel page makes the bill of lading as a PDF (download, or share to print). Company, address, phone, driver and the spill line come from the sheet's **BOL** tab; each tank line uses the shipping description from the **Fuels** tab (column F) for the fuel that tank is set up for.
+
+## Round 5 (2026-12-26)
+
+- Sale confirmations always show the $/gal used, for the receipt: `SALE · Sky Service · UNL @ 4.799 · 44 gal · $211.16 · …`.
+- Calculator: a second line translates products into their $/gal (`UNL 44` → `4.799 × 44`).
+- `188 fuel up 64.3 gals` or `fuel up 188 64.3 gals` logs fuel put into a vehicle (FUEL_UP row; it doesn't touch the wagon tanks).
+- `<client> address here` (or `pin here`) pins the client where the phone is.
+- Every confirmation has an **Add note** chip (`note <client> …`).
+- Client card: fill-up history (newest first), Keep-fill tag only, Add chips in the address / phone / capacity lines.
+- Fuel page: tank gallons to one decimal; **Stock Control** (was Day Log), **BOL**, **Work Log** (opens the sheet).
