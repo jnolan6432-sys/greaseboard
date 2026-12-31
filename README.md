@@ -36,7 +36,7 @@ On github.com, open the `greaseboard` repo → **Settings** → **Pages**. Under
 
 ### 4. Before real use
 
-Delete the rows marked `Example` in the sheet's Events, Clients and Client tanks tabs, then set your actual tank levels in the app, e.g. `set t1 to 0 or`, `set t2 to 0 unl`, `set t3 to 0 or`.
+Delete the rows marked `Example` in the sheet's Events, Clients and Client tanks tabs, then set your actual tank levels in the app, e.g. `set t1 to 0 or`, `set t2 to 0 ul`, `set t3 to 0 or`.
 
 ## The three pages
 
@@ -60,7 +60,7 @@ After changing `Code.gs` or `Core.gs`: paste both files in again, then **Deploy 
 |---|---|
 | Clock in/out | `clock` |
 | Mileage (start/end worked out from the day) | `188 mileage 263673.5` · `end 188 mileage 263720.1` |
-| Load the wagon | `200 unl to t2` |
+| Load the wagon | `200 ul to t2` · fuels: `UL` unleaded, `ULE` unleaded E10, `LSD1` (or `LSD`) kerosene, `DD` dyed diesel, `DC` clear diesel; the old `UNL` `E10` `K2` `CD` still work |
 | Delivery | `cs 100 hf2 to haystack $678.90` (add `t3` to pick the tank yourself) |
 | Delivery at a dispatch price | `cs 100 hf2 to haystack @5.10` (marked Custom price) |
 | Cycle a hose (push what's in it back into its tank) | `cycle cs into t1 with t3` · `cycle cs t3 to t1` · `cycle cs to t1 from t3` (adds the hose's gallons to T1, draws them from T3; add a number for the meter reading) |

@@ -8,7 +8,7 @@
     set: function (k, v) { try { localStorage.setItem('gb_' + k, JSON.stringify(v)); } catch (e) {} }
   };
   var cfg = LS.get('cfg', { url: '', pin: '' });
-  var base = LS.get('base', null);               // last state from the sheet
+  var base = GB.recode(LS.get('base', null));               // last state from the sheet
   var queue = LS.get('queue', { entries: [], resolves: [], voids: [] });
   var thread = LS.get('thread', []);             // bubbles, newest last
   var localAsk = LS.get('localAsk', {});         // entries waiting for an answer on this phone
@@ -186,7 +186,7 @@
       queue.entries = queue.entries.filter(function (e) { return !ids[e.id]; });
       queue.resolves = queue.resolves.slice(sent.resolves.length);
       queue.voids = queue.voids.slice(sent.voids.length);
-      base = out.state; LS.set('base', base); noteBackend(out);
+      base = GB.recode(out.state); LS.set('base', base); noteBackend(out);
       lastSync = new Date().toISOString(); LS.set('lastSync', lastSync);
       adoptServerPending(out.state.pending || []);
       (out.state.recent || []).forEach(function (e) {
@@ -584,7 +584,7 @@
       '<div class="bsp">' + esc(L.spill) + '</div></div>';
     h += '<div class="fuelbtns"><button type="button" class="daylogbtn" id="bolPdf">Download PDF</button>' +
       (navigator.share ? '<button type="button" class="daylogbtn" id="bolShare">Share / Print</button>' : '') + '</div>';
-    h += '<p class="dlnote">Each tank gets the shipping description for the fuel it\'s set up for, even when empty. Change a tank\'s fuel with <code>set t2 to 0 unl</code>.</p>';
+    h += '<p class="dlnote">Each tank gets the shipping description for the fuel it\'s set up for, even when empty. Change a tank\'s fuel with <code>set t2 to 0 ul</code>.</p>';
     $('bolBody').innerHTML = h; $('bol').hidden = false;
   }
   function bolPdf(share) {
@@ -837,7 +837,7 @@
       if (out.error === 'bad-pin') { $('setMsg').textContent = 'Connected, but the PIN didn\'t match.'; return; }
       if (!out.state) { $('setMsg').textContent = 'That URL answered, but not like the Greaseboard script.'; return; }
       cfg = { url: url, pin: pin }; LS.set('cfg', cfg);
-      base = out.state; LS.set('base', base); noteBackend(out); lastSync = new Date().toISOString(); LS.set('lastSync', lastSync);
+      base = GB.recode(out.state); LS.set('base', base); noteBackend(out); lastSync = new Date().toISOString(); LS.set('lastSync', lastSync);
       adoptServerPending(base.pending || []);
       derive(); save(); render(); $('settings').close(); flush();
     }).catch(function () { $('setMsg').textContent = 'Couldn\'t reach that URL. Check it, and that you have signal.'; });
