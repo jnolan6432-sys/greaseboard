@@ -59,6 +59,21 @@
     <div id="calcKeys" class="keys"></div>
   </div>
 
+  <div id="pump" class="overlay pump" hidden>
+    <div class="dlhead"><h2>Pump clock</h2><button type="button" id="pumpClose" class="x" aria-label="Close">✕</button></div>
+    <div class="pumps"><button type="button" data-pumpsel="DS"></button><button type="button" data-pumpsel="CS"></button></div>
+    <div id="pumpMeter" class="meter" role="img"></div>
+    <div id="pumpMsg" class="pmsg" aria-live="polite"></div>
+    <div class="pfields">
+      <label>Target, gal<input id="pumpTarget" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" data-lpignore="true" placeholder="none"></label>
+      <label><span id="pumpRateLab"></span><input id="pumpRate" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" data-lpignore="true"></label>
+      <label id="pumpReadWrap">Truck meter read<input id="pumpRead" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" data-lpignore="true" placeholder="gal"></label>
+    </div>
+    <button type="button" id="pumpFix" class="chip go" hidden></button>
+    <div class="pside"><button type="button" id="pumpTest" class="chip">Test beep</button><button type="button" id="pumpReset" class="chip"></button></div>
+    <button type="button" id="pumpGo" class="pgo"></button>
+  </div>
+
   <dialog id="settings">
     <form method="dialog" id="settingsForm">
       <h2>Connect to your sheet</h2>
@@ -69,7 +84,7 @@
         <input id="setPin" type="text" class="pin" inputmode="numeric" autocomplete="off" data-lpignore="true" required>
       </label>
       <p id="setMsg" class="msg"></p>
-      <p class="ver">App version 2026-12-26 (fill-up history · $/gal · fuel up · Stock Control · Work Log)</p>
+      <p class="ver">App version 2026-12-31 (pump clock)</p>
       <div class="row">
         <button type="button" id="setCancel" class="ghost">Cancel</button>
         <button type="submit" id="setSave">Save and connect</button>
@@ -81,6 +96,7 @@
   <script src="route.js"></script>
   <script src="calc.js"></script>
   <script src="bol.js"></script>
+  <script src="pump.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

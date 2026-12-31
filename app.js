@@ -307,8 +307,8 @@
     var w = state.wagon || { tanks: {}, hoses: {} }, h = [];
     var unit = (state.vehicles || []).filter(function (v) { return v.id === w.vehicleId; })[0];
     function hoseBox(k) {
-      return '<div class="hose"><div class="hname">' + k + '</div>' + (w.hoses[k] ? fuelTag(w.hoses[k]) : '<span class="fuel">—</span>') +
-        '<div class="hgal">' + GB.hoseVol(state, k) + ' gal</div></div>';
+      return '<button type="button" class="hose" data-pump="' + k + '" aria-label="' + k + ' pump clock"><div class="hname">' + k + ' ⏱</div>' + (w.hoses[k] ? fuelTag(w.hoses[k]) : '<span class="fuel">—</span>') +
+        '<div class="hgal">' + GB.hoseVol(state, k) + ' gal</div></button>';
     }
     h.push('<div class="card wagon"><h3>Unit ' + esc(unit && unit.unit || '') + ' · cab → rear</h3><div class="rig">' + hoseBox('DS') + '<div class="tanks">');
     var keys = Object.keys(w.tanks).sort();
@@ -337,7 +337,8 @@
     h.push('<div class="today">' + (state.clockedIn ? 'Clocked in' : 'Clocked out') + ' · ' + (mt ? mt.count : 0) + ' mileage reading' + ((mt ? mt.count : 0) === 1 ? '' : 's') +
       ' · Synced ' + (lastSync ? hhmm(lastSync) : 'never') + '</div>');
     h.push('<div class="fuelbtns"><button type="button" class="daylogbtn" data-daylog="1">Stock Control</button><button type="button" class="daylogbtn" data-bol="1">BOL</button>' +
-      (state.sheetUrl ? '<a class="daylogbtn" href="' + esc(state.sheetUrl) + '" target="_blank" rel="noopener">Work Log</a>' : '') + '</div>');
+      (state.sheetUrl ? '<a class="daylogbtn" href="' + esc(state.sheetUrl) + '" target="_blank" rel="noopener">Work Log</a>' : '') +
+      '<button type="button" class="daylogbtn" id="pumpBtn" data-pump="1">' + pumpLabel() + '</button></div>');
     $('stateBody').innerHTML = h.join('');
     if (!$('dayLog').hidden) renderDayLog();
   }
@@ -428,6 +429,149 @@
   }
   function closeCalc() { calcOpen = false; $('calc').hidden = true; }
 
+
+  // ---------- pump clock ----------
+  // Opens from the Fuel page: the Pump Clock button, or a hose (which picks that pump). CS and DS each keep their
+  // own count, target and rate, on this phone only. One runs at a time, and it keeps counting with the clock closed.
+  var pump = LS.get('pump', null) || { sel: 'CS', rates: { CS: GBPump.RATES.CS, DS: GBPump.RATES.DS }, clocks: { CS: GBPump.fresh(), DS: GBPump.fresh() } };
+  var pumpTyping = 0, pumpUndo = null, pumpNote = '', pumpFrame = 0, pumpTimer = 0, alarmTimer = 0, audio = null, wake = null;
+  function pumpSave() { LS.set('pump', pump); }
+  function pc() { return pump.clocks[pump.sel]; }
+  function pumpGal() { return GBPump.gallons(pc(), pump.rates[pump.sel], Date.now()); }
+  function pumpOn() { return pc().startedAt != null; }
+  function pumpLabel() { return pumpOn() ? esc(pump.sel) + ' ' + pumpGal().toFixed(1) : 'Pump Clock'; }
+  function decimal(el) { var s = el.value.trim().replace(',', '.'); return /^(\d+\.?\d*|\.\d+)$/.test(s) ? parseFloat(s) : NaN; }
+
+  // Sound: phones only allow it after a tap, so every tap on the clock (and Go) makes sure it's on.
+  function audioOn() {
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state !== 'running') audio.resume().then(renderPump, function () {});
+    } catch (e) {}
+  }
+  function tone(at, len) {
+    if (!audio || audio.state !== 'running') return;
+    var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+    o.type = 'square'; o.frequency.value = 2700;                 // high and harsh, to cut through a low pump
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.9, t + 0.01);
+    g.gain.setValueAtTime(0.9, t + len - 0.02); g.gain.linearRampToValueAtTime(0, t + len);
+    o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t + len);
+  }
+  function buzz(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+  function warnBeep() { tone(0, 0.12); tone(0.22, 0.12); buzz([120, 100, 120]); }
+  function alarmBeep() { tone(0, 0.45); buzz(450); }
+  function alarmStart() {
+    if (alarmTimer) return;
+    alarmBeep(); alarmTimer = setInterval(alarmBeep, 600);
+    $('pump').classList.add('alarm');
+  }
+  function alarmStop() { if (alarmTimer) { clearInterval(alarmTimer); buzz(0); } alarmTimer = 0; $('pump').classList.remove('alarm'); }
+
+  // Screen stays awake while the clock is open.
+  function pumpWake() {
+    var want = !$('pump').hidden && !document.hidden;
+    if (want && !wake && navigator.wakeLock) {
+      wake = 'asking';
+      navigator.wakeLock.request('screen').then(function (l) {
+        wake = l; l.addEventListener('release', function () { if (wake === l) wake = null; });
+        pumpWake();
+      }, function () { wake = null; });
+    } else if (!want && wake && wake.release) wake.release();
+  }
+
+  // Checks the marks. Runs whenever a pump is on, even with the clock closed.
+  function pumpTick() {
+    if (!pumpOn()) { clearInterval(pumpTimer); pumpTimer = 0; return; }
+    // A target typed digit by digit passes through small numbers (1, 15, 150): nothing sounds until it's done.
+    var typing = document.activeElement === $('pumpTarget') && pumpTyping;
+    var d = typing ? null : GBPump.due(pc(), pump.rates[pump.sel], Date.now());
+    if (d) pumpSave();
+    if (d === 'warn') warnBeep();
+    if (d === 'alarm') { if ($('pump').hidden) openPump(); alarmStart(); }
+    if (pumpGal() >= GBPump.MAX) { pumpStop(); return; }
+    if (d) renderPump();
+    var b = $('pumpBtn'); if (b) b.textContent = pumpLabel();
+  }
+  function pumpRun() { if (!pumpTimer) pumpTimer = setInterval(pumpTick, 100); }
+  function pumpStop() { GBPump.stop(pc(), Date.now()); alarmStop(); pumpSave(); renderPump(); renderState(); }
+  function pumpGoStop() {
+    if (pumpOn()) return pumpStop();
+    pumpUndo = null; pumpNote = ''; $('pumpRead').value = '';
+    GBPump.go(pc(), pump.rates[pump.sel], Date.now()); pumpSave(); pumpRun(); renderPump(); renderState();
+  }
+  function pumpReset() {
+    if (alarmTimer) { alarmStop(); renderPump(); return; }       // the button reads Silence while the alarm sounds
+    if (pumpOn()) return;
+    var c = pc();
+    if (c.ms) { pumpUndo = { sel: pump.sel, ms: c.ms }; c.ms = 0; }
+    else if (pumpUndo && pumpUndo.sel === pump.sel) { c.ms = pumpUndo.ms; pumpUndo = null; }
+    pumpNote = ''; $('pumpRead').value = ''; pumpSave(); renderPump();
+  }
+  function pumpSelect(k) {
+    if (!pump.clocks[k] || k === pump.sel) return;
+    if (pumpOn()) { pumpNote = pump.sel + ' is still running. Stop it to switch to ' + k + '.'; renderPump(); return; }
+    pump.sel = k; pumpNote = ''; pumpUndo = null; $('pumpRead').value = ''; pumpSave(); fillPump(); renderPump();
+  }
+  function fillPump() { $('pumpTarget').value = pc().target != null ? pc().target : ''; $('pumpRate').value = pump.rates[pump.sel]; }
+  function openPump(k) {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    pumpNote = '';
+    if ($('pump').hidden) fillPump();
+    $('pump').hidden = false;
+    if (k) pumpSelect(k);
+    pumpWake(); renderPump();
+  }
+  function closePump() { alarmStop(); $('pump').hidden = true; cancelAnimationFrame(pumpFrame); pumpWake(); renderState(); }
+
+  $('pumpMeter').innerHTML = [0, 1, 2, 3, 4].map(function (i) {
+    return (i === 4 ? '<i class="dot"></i>' : '') + '<span class="wheel' + (i === 4 ? ' tenth' : '') + '"><span class="strip">' + '01234567890'.split('').map(function (n) { return '<b>' + n + '</b>'; }).join('') + '</span></span>'; }).join('');
+  var strips = $('pumpMeter').querySelectorAll('.strip');
+
+  function drawPump() {                                          // the parts that move
+    cancelAnimationFrame(pumpFrame);
+    if ($('pump').hidden) return;
+    var c = pc(), g = pumpGal();
+    GBPump.wheels(g, pumpOn()).forEach(function (p, i) { strips[i].style.transform = 'translateY(' + (-p / 11 * 100) + '%)'; });
+    var m = pumpNote;
+    if (alarmTimer) m = 'TARGET REACHED: ' + c.target + ' gal';
+    else if (!m && pumpOn() && c.target != null && (!audio || audio.state !== 'running')) m = 'Tap the screen to turn the beep back on.';
+    else if (!m && c.target != null) m = g < c.target ? (c.target - g).toFixed(1) + ' gal to go' : (g - c.target).toFixed(1) + ' gal past target';
+    m = m || 'Estimate. Bill from the truck meter.';
+    if ($('pumpMsg').textContent !== m) $('pumpMsg').textContent = m;
+    if (pumpOn()) pumpFrame = requestAnimationFrame(drawPump);
+  }
+  function renderPump() {
+    if ($('pump').hidden) return;
+    var on = pumpOn(), c = pc(), rate = pump.rates[pump.sel], hoses = (state.wagon || {}).hoses || {};
+    document.querySelectorAll('[data-pumpsel]').forEach(function (b) {
+      var k = b.dataset.pumpsel;
+      b.classList.toggle('on', k === pump.sel);
+      b.innerHTML = '<b>' + k + '</b> ' + (hoses[k] ? fuelTag(hoses[k]) : '') + '<small>' + pump.rates[k] + ' gpm</small>';
+    });
+    $('pumpGo').textContent = on ? 'STOP' : 'GO'; $('pumpGo').classList.toggle('halt', on);
+    $('pumpRateLab').textContent = pump.sel + ' rate, gpm'; $('pumpRate').disabled = on;
+    $('pumpReadWrap').hidden = on || !c.ms;
+    var undo = !on && !c.ms && pumpUndo && pumpUndo.sel === pump.sel;
+    $('pumpReset').textContent = alarmTimer ? 'Silence' : undo ? 'Undo reset' : 'Reset';
+    $('pumpReset').disabled = !alarmTimer && !undo && (on || !c.ms);
+    var fixed = !on && GBPump.rateFrom(decimal($('pumpRead')), c.ms);
+    $('pumpFix').hidden = !fixed || fixed === rate;
+    if (fixed) { $('pumpFix').textContent = 'Set ' + pump.sel + ' to ' + fixed + ' gpm (was ' + rate + ')'; $('pumpFix').dataset.rate = fixed; }
+    $('pumpMeter').setAttribute('aria-label', GBPump.text(pumpGal()) + ' gallons');
+    drawPump();
+  }
+  function setRate(r) { pump.rates[pump.sel] = r; pumpSave(); $('pumpRate').value = r; renderPump(); }
+
+  $('pumpTarget').addEventListener('input', function () {
+    var v = decimal($('pumpTarget'));
+    alarmStop(); GBPump.setTarget(pc(), v); pumpSave(); renderPump();
+    clearTimeout(pumpTyping); pumpTyping = setTimeout(function () { pumpTyping = 0; }, 1500);
+  });
+  $('pumpRate').addEventListener('change', function () { var r = GBPump.validRate(decimal($('pumpRate'))); setRate(r || pump.rates[pump.sel]); });
+  $('pumpRead').addEventListener('input', renderPump);
+  $('pump').addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); e.target.blur(); } });
+  $('pump').addEventListener('click', audioOn);
+  document.addEventListener('visibilitychange', function () { pumpWake(); if (!document.hidden) { pumpTick(); renderPump(); } });
 
   // ---------- BOL ----------
   function openBol() {
@@ -773,6 +917,13 @@
       }
     }
     else if (t.dataset.bol) openBol();
+    else if (t.dataset.pump) openPump(t.dataset.pump === '1' ? null : t.dataset.pump);
+    else if (t.dataset.pumpsel) pumpSelect(t.dataset.pumpsel);
+    else if (t.id === 'pumpGo') pumpGoStop();
+    else if (t.id === 'pumpReset') pumpReset();
+    else if (t.id === 'pumpTest') { audioOn(); setTimeout(warnBeep, 80); }
+    else if (t.id === 'pumpFix') { $('pumpRead').value = ''; setRate(+t.dataset.rate); }
+    else if (t.id === 'pumpClose') closePump();
     else if (t.dataset.ck != null) calcKey(t.dataset.ck);
     else if (t.id === 'calcBtn') openCalc();
     else if (t.id === 'calcClose') { closeCalc(); show('terminal', false); }
@@ -872,11 +1023,12 @@
     // When a new version takes over, reload once so it shows right away.
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
-      if (hadController && !reloaded && !locked()) { reloaded = true; location.reload(); }
+      if (hadController && !reloaded && !locked() && !pumpOn()) { reloaded = true; location.reload(); }
     });
   }
 
   derive(); render(); show('terminal', false);
+  if (pumpOn()) { pc().alarmed = false; pumpRun(); openPump(); }   // the app was closed or reloaded mid-pump
   if (!cfg.url) openSettings('Paste the web app URL from Apps Script and your PIN.');
   else flush();
 
