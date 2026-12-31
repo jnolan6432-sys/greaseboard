@@ -14,7 +14,7 @@ var NCOL = 19;
 
 // ---------- HTTP ----------
 // The phone checks this to warn when the deployed backend is older than the app.
-var BACKEND_VERSION = '2026-12-26';
+var BACKEND_VERSION = '2026-12-31';
 
 function doGet(e) {
   var p = (e && e.parameter) || {};
@@ -542,6 +542,7 @@ function buildState() {
   var state = { products: products, bol: bol, fuels: fuels, prices: prices, tiers: tiers.length ? tiers : [0, 100, 400.001],
     vehicles: vehicles, wagon: wagon, clients: clients, ctanks: ctanks, clockedIn: false, milesToday: {}, pending: [],
     home: homeLatLng(), sheetUrl: ss.getUrl() };
+  GB.recode(state);   // new fuel codes, even if the Fuels tab still has the old ones
   SNAP = state;
 
   var todayKey = Utilities.formatDate(new Date(), tz, 'yyyy-M-d');
@@ -596,7 +597,7 @@ function dayLogs(evs, fuels, vehicleId, tz, todayKey) {
   if (!out.length || out[out.length - 1].day !== todayKey) {
     // nothing logged yet today: start from where the last day ended
     var last = out[out.length - 1], cur = last ? last.retained : {};
-    var codes = last ? last.fuels : ['E10', 'UNL', 'CD', 'DD', 'K2'], z = {};
+    var codes = last ? last.fuels : GB.FUEL_ORDER, z = {};
     codes.forEach(function (c) { z[c] = cur[c] || 0; });
     out.push({ day: todayKey, fuels: codes, before: z, loads: [], toAccount: z, retained: z, billed: {}, accounted: z,
                overShort: {}, milesStart: null, milesEnd: null });

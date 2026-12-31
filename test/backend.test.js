@@ -146,6 +146,11 @@ assert.equal(sheets['Clients'].cell(2, 18), 'address', 'address looked up for a 
 out = post({ entries: [{ id: 'Ejjj', ts: '2026-12-14T17:20:00Z', raw: '188 mileage 263673.5', cmd: null }] });
 var mrow = sheets['Events'].data[sheets['Events'].getLastRow() - 1];
 assert.deepEqual([mrow[2], mrow[3], mrow[13], mrow[14]], ['MILES', 'V01', 263673.5, 'START']);
+// the sheet above still has the old codes; the phone gets the new ones
+assert.deepEqual(['F05', 'F01', 'F03', 'F04', 'F02'].map(function (f) { return out.state.fuels[f].code; }), ['ULE', 'UL', 'DC', 'DD', 'LSD1']);
+assert.ok(out.state.products.every(function (p) { return p.fuelId; }), 'every product still finds its fuel');
+assert.deepEqual(out.state.dayLogs[0].fuels, ['ULE', 'UL', 'DC', 'DD', 'LSD1']);
+
 // hose cycle from free text: CS holds DD; push it into T3, refill from T2 (UNL)
 out = post({ entries: [{ id: 'Ekkk', ts: '2026-12-14T17:30:00Z', raw: 'cycle cs into t3 with t2', cmd: null }] });
 assert.equal(out.results[0].status, 'ok', JSON.stringify(out.results[0]));

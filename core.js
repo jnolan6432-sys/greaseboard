@@ -110,6 +110,38 @@ var GB = (function () {
   function ppgText(p) { var t = Number(p).toFixed(3); return /0$/.test(t) ? t.slice(0, -1) : t; }
   function titleCase(s) { return String(s).replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }); }
 
+  // ---------- fuel codes ----------
+  // Codes as of 2026-12-31 (Chief). The sheet, a backend that hasn't been re-deployed or the copy saved
+  // on the phone may still say the old ones, so every state goes through recode() and only the new
+  // codes are ever shown. The old codes still work when typed. Product codes did not change: UNL and E10
+  // are still products (what a sale or the calculator says), while the fuel in a tank or hose is UL or ULE.
+  var RECODE = { UNL: 'UL', E10: 'ULE', K2: 'LSD1', CD: 'DC' };
+  var CODE_ALIASES = { UNL: ['UL'], E10: ['ULE'], HF1: ['LSD1', 'LSD', 'K2'], B5: ['DC', 'CD'], OR: ['DD'] };
+  var FUEL_ORDER = ['ULE', 'UL', 'DC', 'DD', 'LSD1'];
+  function newCode(c) { return Object.prototype.hasOwnProperty.call(RECODE, c) ? RECODE[c] : c; }
+  function recode(state) {
+    if (!state) return state;
+    Object.keys(state.fuels || {}).forEach(function (f) { state.fuels[f].code = newCode(state.fuels[f].code); });
+    (state.products || []).forEach(function (p) {
+      p.aliases = p.aliases || [];
+      (CODE_ALIASES[p.code] || []).forEach(function (a) {
+        if (!p.aliases.some(function (x) { return norm(x) === norm(a); })) p.aliases.push(a);
+      });
+    });
+    function keys(o) {   // gallons by code; an old and a new entry for the same fuel are added together
+      if (!o) return o;
+      var out = {};
+      Object.keys(o).forEach(function (k) { var n = newCode(k); out[n] = n in out ? Math.round((out[n] + o[k]) * 100) / 100 : o[k]; });
+      return out;
+    }
+    (state.dayLogs || []).forEach(function (d) {
+      d.fuels = (d.fuels || []).map(newCode).filter(function (c, i, all) { return all.indexOf(c) === i; });
+      ['before', 'toAccount', 'retained', 'billed', 'accounted', 'overShort'].forEach(function (k) { d[k] = keys(d[k]); });
+      d.loads = (d.loads || []).map(keys);
+    });
+    return state;
+  }
+
   // ---------- lookups ----------
   function product(state, token) {
     var t = norm(token);
@@ -917,7 +949,7 @@ var GB = (function () {
       if (TANK[e.type] || e.type === 'MILES') d.active = true;
       d.retained = snap();
     });
-    var order = opts.order || ['E10', 'UNL', 'CD', 'DD', 'K2'];
+    var order = opts.order || FUEL_ORDER;
     var allCodes = order.slice();
     Object.keys(fuels).forEach(function (f) { var cd = fuels[f].code; if (cd && allCodes.indexOf(cd) < 0) allCodes.push(cd); });
     return days.filter(function (d) { return d.active || d.day === opts.todayKey; }).map(function (d) {
@@ -963,7 +995,8 @@ var GB = (function () {
     product: product, productById: productById, clientByName: clientByName, clientById: clientById,
     fuelCode: fuelCode, money: money, gal: gal, norm: norm, tierPrice: tierPrice,
     companyRound: companyRound, saleTotal: saleTotal, hoseVol: hoseVol, cityOf: cityOf,
-    plusDecode: plusDecode, plusFull: plusFull, splitNewClient: splitNewClient, navTarget: navTarget, mapsAddress: mapsAddress, dayLog: dayLog
+    plusDecode: plusDecode, plusFull: plusFull, splitNewClient: splitNewClient, navTarget: navTarget, mapsAddress: mapsAddress, dayLog: dayLog,
+    recode: recode, FUEL_ORDER: FUEL_ORDER
   };
 })();
 if (typeof module !== 'undefined') module.exports = GB;

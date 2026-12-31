@@ -25,7 +25,7 @@ function freshState() {
   };
 }
 
-var state = freshState();
+var state = GB.recode(freshState());   // the fixture has the old codes, like the sheet before 2026-12-31
 var TS = '2026-12-14T14:00:00Z';
 function run(text, answers) {
   var cmd = GB.parse(text, state);
@@ -88,8 +88,8 @@ console.log('  asks: ' + r.ask.question + ' ' + r.ask.options.map(function (o) {
 console.log('\nHose contamination warning:');
 r = GB.resolve(GB.parse('ds 40 or to haystack t3', state), state, TS);
 assert.ok(!r.ask, 'a sale never asks about the hose');
-assert.ok(r.warnings.some(function (w) { return /DS hose holds UNL \(gasoline\)/.test(w); }));
-assert.ok(r.warnings.some(function (w) { return /About 10 gal UNL from the DS hose went into Haystack's tank/.test(w); }));
+assert.ok(r.warnings.some(function (w) { return /DS hose holds UL \(gasoline\)/.test(w); }));
+assert.ok(r.warnings.some(function (w) { return /About 10 gal UL from the DS hose went into Haystack's tank/.test(w); }));
 console.log('  ' + r.warnings.join(' | '));
 
 console.log('\nChips and client details:');
@@ -172,8 +172,32 @@ assert.equal(GB.parse('188 drop off 2 cases at the shop', state), null, 'tank wa
 assert.equal(GB.parse('pickup to the dalles to pick up oil order', state), null, 'old to/to form retired');
 assert.equal(GB.parse('work hauled trash', state), null);
 
+// Fuel codes, 2026-12-31: old sheet, old backend or old saved copy in, new codes out; both are accepted when typed
+(function () {
+  var s = GB.recode(freshState());
+  assert.deepEqual(['F05', 'F01', 'F03', 'F04', 'F02'].map(function (f) { return GB.fuelCode(s, f); }), ['ULE', 'UL', 'DC', 'DD', 'LSD1']);
+  assert.deepEqual(s.products.map(function (p) { return p.code; }), ['UNL', 'HF1', 'B5', 'PUC', 'OR', 'HF2', 'E10'], 'product codes stay');
+  assert.equal(JSON.stringify(GB.recode(JSON.parse(JSON.stringify(s)))), JSON.stringify(s), 'running it twice changes nothing');
+  assert.equal(GB.recode(null), null);
+  [['ul', 'unl', 'F01'], ['ule', 'e10', 'F05'], ['lsd1', 'k2', 'F02'], ['LSD', 'K2', 'F02'], ['dc', 'cd', 'F03'], ['dd', 'DD', 'F04']].forEach(function (x) {
+    [['200 # to t1', 'LOAD'], ['set t1 to 110 #', 'ADJUST_TANK'], ['set cs to #', 'ADJUST_HOSE'],
+     ['# price 6.109 6.069 6.029', 'PRICE'], ['price # 6.109 6.069 6.029', 'PRICE'],
+     ['cs 20 # to haystack', 'SALE'], ['SALE # 20 gal $100.00 to haystack', 'SALE'], ['add tank haystack #', 'TANK_ADD']].forEach(function (f) {
+      var a = GB.parse(f[0].replace('#', x[0]), s), b = GB.parse(f[0].replace('#', x[1]), s);
+      assert.ok(a && a.type === f[1], 'did not parse: ' + f[0].replace('#', x[0]));
+      assert.deepEqual(a, b, f[0] + ' ' + x[0]);
+      assert.equal(GB.productById(s, a.productId).fuelId, x[2]);
+    });
+  });
+  // Stock Control from a backend that still has the old codes (or an old order list over a renamed sheet)
+  var d = GB.recode({ dayLogs: [{ day: 'x', fuels: ['E10', 'UNL', 'CD', 'DD', 'K2', 'UL', 'LSD1'], before: { UNL: 0, UL: 95, K2: 10 }, loads: [{ CD: 5 }],
+    toAccount: {}, retained: {}, billed: {}, accounted: {}, overShort: {} }] }).dayLogs[0];
+  assert.deepEqual(d.fuels, ['ULE', 'UL', 'DC', 'DD', 'LSD1']);
+  assert.deepEqual([d.before, d.loads], [{ UL: 95, LSD1: 10 }, [{ DC: 5 }]]);
+})();
+
 // Day log: the company's in/out sheet (numbers from the Ontology "day log" example)
-var F = { F05: { code: 'E10' }, F01: { code: 'UNL' }, F03: { code: 'CD' }, F04: { code: 'DD' }, F02: { code: 'K2' } };
+var F = { F05: { code: 'ULE' }, F01: { code: 'UL' }, F03: { code: 'DC' }, F04: { code: 'DD' }, F02: { code: 'LSD1' } };
 var H = 3600e3, D0 = Date.UTC(2026, 11, 20, 18), D1 = Date.UTC(2026, 11, 21, 16);
 var dl = GB.dayLog([
   { ts: D0, type: 'ADJUST_TANK', vehicle: 'V01', tank: 'T1', fuelId: 'F02', gal: 100 },
@@ -188,13 +212,13 @@ var dl = GB.dayLog([
 ], { fuels: F, vehicleId: 'V01', dayOf: function (ms) { return new Date(ms).toISOString().slice(0, 10); } });
 var d21 = dl[dl.length - 1];
 assert.equal(d21.day, '2026-12-21');
-assert.deepEqual(d21.fuels, ['E10', 'UNL', 'CD', 'DD', 'K2']);
-assert.deepEqual([d21.before.UNL, d21.before.DD, d21.before.K2], [100, 100, 100]);
-assert.deepEqual(d21.loads, [{ UNL: 100, DD: 150 }], 'two loads two minutes apart are one trip');
-assert.deepEqual([d21.toAccount.UNL, d21.toAccount.DD, d21.toAccount.K2], [200, 250, 100]);
-assert.deepEqual([d21.retained.UNL, d21.retained.DD, d21.retained.K2], [87, 78, 100]);
-assert.deepEqual([d21.accounted.UNL, d21.accounted.DD, d21.accounted.K2], [200, 250, 100]);
-assert.deepEqual([d21.overShort.UNL, d21.overShort.DD, d21.overShort.K2, d21.overShort.E10], [0, 0, 0, 0]);
+assert.deepEqual(d21.fuels, ['ULE', 'UL', 'DC', 'DD', 'LSD1']);
+assert.deepEqual([d21.before.UL, d21.before.DD, d21.before.LSD1], [100, 100, 100]);
+assert.deepEqual(d21.loads, [{ UL: 100, DD: 150 }], 'two loads two minutes apart are one trip');
+assert.deepEqual([d21.toAccount.UL, d21.toAccount.DD, d21.toAccount.LSD1], [200, 250, 100]);
+assert.deepEqual([d21.retained.UL, d21.retained.DD, d21.retained.LSD1], [87, 78, 100]);
+assert.deepEqual([d21.accounted.UL, d21.accounted.DD, d21.accounted.LSD1], [200, 250, 100]);
+assert.deepEqual([d21.overShort.UL, d21.overShort.DD, d21.overShort.LSD1, d21.overShort.ULE], [0, 0, 0, 0]);
 assert.deepEqual([d21.milesStart, d21.milesEnd], [100000, 100190]);
 // a gauge reading that doesn't match the log shows as short
 var dl2 = GB.dayLog([
@@ -205,7 +229,7 @@ var dl2 = GB.dayLog([
 ], { fuels: F, vehicleId: 'V01', dayOf: function (ms) { return new Date(ms).toISOString().slice(0, 10); } });
 var e21 = dl2[dl2.length - 1];
 assert.equal(e21.loads.length, 2, 'loads hours apart are separate trips');
-assert.equal(e21.overShort.UNL, -5);
+assert.equal(e21.overShort.UL, -5);
 
 // round 4: Tuesday's misreads, calculator sales, delete client
 var tb = GB.parse('383.7 or to haystack, cs, for $1799.17', state);
