@@ -62,17 +62,7 @@
   <div id="pump" class="overlay pump" hidden>
     <div class="dlhead"><h2>Pump clock</h2><button type="button" id="pumpClose" class="x" aria-label="Close">✕</button></div>
     <div class="pumps"><button type="button" data-pumpsel="DS"></button><button type="button" data-pumpsel="CS"></button></div>
-    <div class="watch">
-      <svg viewBox="0 0 200 222" aria-hidden="true">
-        <rect class="metal" x="90" y="4" width="20" height="20" rx="3"/><rect class="metal" x="84" y="1" width="32" height="10" rx="4"/>
-        <rect class="metal" x="93" y="8" width="14" height="22" rx="3" transform="rotate(42 100 122)"/>
-        <circle class="case" cx="100" cy="122" r="97"/><circle class="face" cx="100" cy="122" r="88"/>
-        <g id="pumpTicks"></g>
-        <g id="pumpHand"><line x1="100" y1="140" x2="100" y2="42"/><circle cx="100" cy="122" r="5"/></g>
-      </svg>
-      <div id="pumpMeter" class="meter" role="img"></div>
-      <div id="pumpTime" class="ptime"></div>
-    </div>
+    <div id="pumpMeter" class="meter" role="img"></div>
     <div id="pumpMsg" class="pmsg" aria-live="polite"></div>
     <div class="pfields">
       <label>Target, gal<input id="pumpTarget" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" data-lpignore="true" placeholder="none"></label>

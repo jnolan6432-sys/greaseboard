@@ -36,5 +36,4 @@ assert.deepEqual(P.wheels(99.96, false), [0, 1, 0, 0, 0]);
 assert.deepEqual(P.wheels(9999.9, true), [9, 9, 9, 9, 9]);
 var w = P.wheels(9.95, true);                                  // 9.9 -> 10.0, halfway: three wheels turn together
 [0, 0, 0.5, 9.5, 9.5].forEach(function (v, i) { assert.ok(Math.abs(w[i] - v) < 1e-6); });
-assert.equal(P.clock(83999), '1:23');
 console.log('pump tests passed');

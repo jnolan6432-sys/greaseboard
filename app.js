@@ -523,9 +523,6 @@
   }
   function closePump() { alarmStop(); $('pump').hidden = true; cancelAnimationFrame(pumpFrame); pumpWake(); renderState(); }
 
-  $('pumpTicks').innerHTML = Array.apply(null, Array(60)).map(function (_, i) {
-    return '<line x1="100" y1="37" x2="100" y2="' + (i % 5 ? 42 : 48) + '"' + (i % 5 ? '' : ' class="five"') + ' transform="rotate(' + i * 6 + ' 100 122)"/>'; }).join('') +
-    [60, 30].map(function (n, i) { var a = i * Math.PI; return '<text x="' + (100 + 66 * Math.sin(a)) + '" y="' + (127 - 66 * Math.cos(a)) + '">' + n + '</text>'; }).join('');
   $('pumpMeter').innerHTML = [0, 1, 2, 3, 4].map(function (i) {
     return (i === 4 ? '<i class="dot"></i>' : '') + '<span class="wheel' + (i === 4 ? ' tenth' : '') + '"><span class="strip">' + '01234567890'.split('').map(function (n) { return '<b>' + n + '</b>'; }).join('') + '</span></span>'; }).join('');
   var strips = $('pumpMeter').querySelectorAll('.strip');
@@ -533,10 +530,8 @@
   function drawPump() {                                          // the parts that move
     cancelAnimationFrame(pumpFrame);
     if ($('pump').hidden) return;
-    var c = pc(), g = pumpGal(), ms = GBPump.elapsed(c, Date.now());
+    var c = pc(), g = pumpGal();
     GBPump.wheels(g, pumpOn()).forEach(function (p, i) { strips[i].style.transform = 'translateY(' + (-p / 11 * 100) + '%)'; });
-    $('pumpHand').setAttribute('transform', 'rotate(' + (ms / 1000 % 60 * 6) + ' 100 122)');
-    $('pumpTime').textContent = GBPump.clock(ms);
     var m = pumpNote;
     if (alarmTimer) m = 'TARGET REACHED: ' + c.target + ' gal';
     else if (!m && pumpOn() && c.target != null && (!audio || audio.state !== 'running')) m = 'Tap the screen to turn the beep back on.';

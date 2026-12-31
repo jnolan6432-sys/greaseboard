@@ -50,9 +50,8 @@ var GBPump = (function () {
     return out;
   }
   function text(gal) { return ('0000' + (Math.round(gal * 10) / 10).toFixed(1)).slice(-6); }
-  function clock(ms) { var s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
 
   return { MAX: MAX, WARN: WARN, RATES: RATES, fresh: fresh, elapsed: elapsed, gallons: gallons, go: go, stop: stop, setTarget: setTarget,
-           due: due, rateFrom: rateFrom, validRate: validRate, wheels: wheels, text: text, clock: clock };
+           due: due, rateFrom: rateFrom, validRate: validRate, wheels: wheels, text: text };
 })();
 if (typeof module !== 'undefined') module.exports = GBPump;
