@@ -89,6 +89,7 @@ node test/core.test.js       # the parser on real example entries
 node test/backend.test.js    # Code.gs against an in-memory sheet
 node test/route.test.js      # itinerary stop order
 node test/calc.test.js       # calculator tiers both ways
+node test/pump.test.js       # pump clock counting, beeps and rate correction
 node test/mockserver.js      # app + fake backend at http://localhost:8765 (URL …/exec, PIN 4321)
 ```
 
@@ -97,6 +98,15 @@ node test/mockserver.js      # app + fake backend at http://localhost:8765 (URL 
 ## Fixing an entry
 
 ✎ Fix takes the entry back completely: the row is marked VOID, and everything it changed outside the log is put back (a client or tank it created is removed if nothing else uses it, a field it set gets its old value, a pin goes back). Tank levels, hoses, day log and sales are worked out from the log, so they correct themselves. Then the text is back in the box to resend.
+
+## Pump clock
+
+**Pump Clock** on the Fuel page (or tap the DS or CS hose) counts gallons from time × the pump's rate, for when the truck meter is out of sight. It is an estimate: bill from the truck meter, and don't rely on the beep to prevent an overfill.
+
+- **GO / STOP** starts and holds the count. **Reset** (only while stopped) goes back to `0000.0`; tap it again to undo.
+- **Target:** two short beeps 10 gal before it, then a steady alarm with a red flashing screen and vibration until STOP or Silence. It stays set after a Reset.
+- **Rates:** CS 45 and DS 47 gpm to start, editable while stopped. After a stop, type what the truck meter read and it offers the corrected rate.
+- Rates, targets and counts are kept on the phone, not in the sheet. The count carries on if you switch apps, but the beep may not sound until you come back.
 
 ## Calculator
 
