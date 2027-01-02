@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Greaseboard Speed</string>
+  <string name="tile">Speed</string>
+  <style name="App" parent="@android:style/Theme.Material.NoActionBar"/>
+  <style name="Clear" parent="@android:style/Theme.Translucent.NoTitleBar"/>
+</resources>
